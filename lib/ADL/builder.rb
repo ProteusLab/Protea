@@ -127,6 +127,11 @@ module SimInfra
             @info.fields = fields
             @info.frmt= frmt
             map args
+
+            sum_bits = 0
+            for f in fields
+                sum_bits += Utility.get_type(f.value.type).bitsize
+            end
         end
         attr_reader :info
     end
