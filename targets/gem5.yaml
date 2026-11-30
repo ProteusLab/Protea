@@ -1,0 +1,139 @@
+# Shared definitions are expanded by YAML aliases and merge keys.
+shared:
+  cpp_headers: &cpp_headers
+    [<algorithm>, <array>, <cassert>, <cstring>, <functional>, <map>, <memory>, <string>, <vector>]
+  pio_headers: &pio_headers [base/logging.hh, dev/io_device.hh, mem/packet_access.hh]
+  gem5_env: &gem5_env
+    require: assert
+    fatalIf: fatal_if
+    toString: std::to_string
+    basicInit: BasicPioDevice::init
+  x86_env: &x86_env
+    <<: *gem5_env
+    panicIf: panic_if
+    fail: panic
+    rangeSize: RangeSize
+    AddrRangeList.push: push_back
+    newSourcePin: new IntSourcePinBase
+    newSinkPin: new IntSinkPinBase
+  x86_packet: &x86_packet {latency: latency, response: atomic}
+  x86: &x86
+    namespace: gem5::X86ISA
+    base: BasicPioDevice
+    register_backend: custom
+    env: *x86_env
+    packet: *x86_packet
+  legacy_pio: &legacy_pio
+    base: BasicPioDevice
+    ctor_base_args: params, params.pio_size
+
+targets:
+  gem5_clint:
+    <<: *legacy_pio
+    devices: [Clint]
+    includes:
+      [<array>, <cstring>, <functional>, <string>, arch/riscv/system.hh, base/logging.hh,
+       cpu/base.hh, dev/intpin.hh, dev/io_device.hh, mem/packet.hh, sim/system.hh]
+    env:
+      PortName: 'const std::string&'
+      basicGetPort: BasicPioDevice::getPort
+      basicInit: BasicPioDevice::init
+      asRiscvSystem: dynamic_cast<RiscvSystem*>
+
+  gem5_i8042:
+    <<: *x86
+    devices: [I8042]
+    base: PioDevice
+    includes:
+      [*cpp_headers, *pio_headers, params/I8042.hh, sim/serialize.hh, dev/intpin.hh, dev/ps2/device.hh]
+    env: {<<: *x86_env, Ps2Device: 'ps2::Device'}
+
+  gem5_i82094aa:
+    <<: *x86
+    devices: [I82094AA]
+    ctor_base_args: params, 20
+    includes:
+      [*cpp_headers, *pio_headers, params/I82094AA.hh, sim/serialize.hh, dev/intpin.hh,
+       arch/x86/intmessage.hh, arch/x86/interrupts.hh, arch/x86/regs/apic.hh,
+       dev/x86/intdev.hh, sim/system.hh, cpu/base.hh, base/bitunion.hh]
+    env:
+      <<: *x86_env
+      Packet.getByte: getLE<uint8_t>
+      TriggerMessage: TriggerIntMessage
+      RequestPort: IntRequestPort<I82094AA>
+      LocalApic: Interrupts
+      localApic: dynamic_cast<Interrupts*>
+      makeMessage: TriggerIntMessage
+      buildAck: buildIntAcknowledgePacket
+      buildTrigger: buildIntTriggerPacket
+      freePacket: delete
+      bindMessage: std::bind
+      packetArgument: std::placeholders::_1
+      logicalDestinationReg: APIC_LOGICAL_DESTINATION
+      RequestPort.sendCallback: sendMessage
+    public_declarations: 'bool recvResponse(PacketPtr pkt);'
+    packet: {response: atomic}
+
+  gem5_i8237:
+    <<: *x86
+    devices: [I8237]
+    register_backend: gem5_bank
+    ctor_base_args: params, 16
+    includes: [*cpp_headers, *pio_headers, params/I8237.hh, sim/serialize.hh, dev/reg_bank.hh]
+    public_declarations: |
+      using Register = RegisterBankLE::Register8;
+
+  gem5_i8254:
+    <<: *x86
+    devices: [I8254]
+    ctor_base_args: params, 4
+    includes:
+      [*cpp_headers, *pio_headers, params/I8254.hh, sim/serialize.hh, dev/intpin.hh, dev/intel_8254_timer.hh]
+
+  gem5_i8259:
+    <<: *x86
+    devices: [I8259]
+    ctor_base_args: params, 2
+    includes:
+      [*cpp_headers, *pio_headers, params/I8259.hh, sim/serialize.hh, dev/intpin.hh,
+       arch/x86/x86_traits.hh, base/bitfield.hh, enums/X86I8259CascadeMode.hh]
+    env: {<<: *x86_env, Pic: I8259, findMsb: findMsbSet, intAcknowledgeAddress: PhysAddrIntA}
+    packet: {<<: *x86_packet, match: all, unmapped: ignore, denied: ignore}
+
+  gem5_plic:
+    devices: [Plic]
+    base: PlicBase
+    register_backend: gem5_bank
+    # Keep the reference PLIC's zero-size register padding and insertion order.
+    preserve_zero_padding: true
+    includes:
+      [*cpp_headers, base/logging.hh, cpu/base.hh, dev/io_device.hh, dev/reg_bank.hh, mem/packet.hh,
+       mem/packet_access.hh, params/Plic.hh, params/PlicBase.hh, sim/eventq.hh, sim/serialize.hh, sim/system.hh]
+    env: {<<: *gem5_env, makeCycles: Cycles, scheduleEvent: schedule}
+    packet: {atomic_swap: true, after_write: [propagateOutput, updateInt]}
+
+  gem5_uart:
+    <<: *legacy_pio
+    devices: [Uart8250, ns16550]
+    env: {ns: sim_clock::as_int::ns}
+    includes:
+      [<array>, <cstring>, <functional>, <string>, dev/io_device.hh, dev/platform.hh, dev/serial/uart.hh,
+       mem/packet.hh, sim/serialize.hh]
+
+  gem5_vio_mmio:
+    devices: [MmioVirtIO]
+    namespace: gem5::RiscvISA
+    params_type: RiscvMmioVirtIOParams
+    base: PlicIntDevice
+    register_backend: word
+    includes:
+      [<array>, <cstring>, <functional>, <map>, <string>, <vector>, base/logging.hh, dev/riscv/plic_device.hh,
+       dev/virtio/base.hh, mem/packet_access.hh, params/RiscvMmioVirtIO.hh]
+    env: {warnOnce: warn_once, panicIf: panic_if}
+    packet:
+      latency: 0
+      check: panic
+      denied: warn
+      read_response: before_payload
+      write_response: before_dispatch
+      forward: {start: 256, receiver: vio, read: readConfig, write: writeConfig}
