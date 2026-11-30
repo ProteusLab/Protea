@@ -8,6 +8,7 @@ require 'sim_gen/ExecEngines/naive_interpreter'
 require 'sim_gen/ExecEngines/base_exec_engine'
 require 'sim_gen/Hart/hart'
 require 'sim_gen/ExecEngines/llvm_jit'
+require 'sim_gen/ExecEngines/ir_jit'
 
 require 'yaml'
 
@@ -24,3 +25,5 @@ File.write('decoder.cc', SimGen::Decoder::TranslationUnit.generate_decoder(yaml_
 File.write('isa.hh', SimGen::ISA::Header.generate_isa_header(yaml_data))
 File.write('hart.hh', SimGen::Hart::Header.generate_hart(yaml_data))
 File.write('hart.cc', SimGen::Hart::TranslationUnit.generate_hart(yaml_data))
+File.write('ir_jit.hh', SimGen::IrJit::Header.generate_ir_jit(yaml_data))
+File.write('ir_jit.cc', SimGen::IrJit::TranslationUnit.generate_ir_jit(yaml_data))
