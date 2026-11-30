@@ -27,8 +27,25 @@ jobs:
           clang-format-version: '19'
           check-path: '.'
 
-  build:
+  plod-check:
     needs: formatting-check
+    name: Plod check devices
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4.8'
+          bundler-cache: true
+
+      - name: Check device descriptions
+        run: bundle exec rake test
+
+  build:
+    needs: [formatting-check, plod-check]
     name: Build
     runs-on: ubuntu-22.04
     strategy:
