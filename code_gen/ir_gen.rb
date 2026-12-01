@@ -56,29 +56,42 @@ module CodeGen
       when :readReg
         dst, reg = operands
         regfile, index = register(reg)
-        load = "ir_LOAD_U32(#{register_address(regfile, index)})"
+        type = ir_type(dst[:type])
+        load = "ir_LOAD_#{type}(#{register_address(regfile, index)})"
         zero = zero_condition(regfile, index)
-        assign(dst, zero.empty? ? load : "(#{zero}) ? ir_CONST_U32(0) : #{load}")
+        assign(dst, zero.empty? ? load : "(#{zero}) ? ir_CONST_#{type}(0) : #{load}")
 
       when :cast
         dst, src = operands
         word_type!(dst)
         word_type!(src)
-        assign(dst, value(src))
+        assign(dst, value(src, dst[:type]))
 
       when :add
         dst, lhs, rhs = operands
         word_type!(dst)
-        assign(dst, "ir_ADD_U32(#{value(lhs)}, #{value(rhs)})")
+        type = dst[:type]
+        assign(dst, "ir_ADD_#{ir_type(type)}(#{value(lhs, type)}, #{value(rhs, type)})")
+
+      when :sub
+        rd, rs1, rs2 = operands
+        word_type!(rd)
+        type = rd[:type]
+        assign(rd, "ir_SUB_#{ir_type(type)}(#{value(rs1, type)}, #{value(rs2, type)})")
+
+      when :eq
+        dst, lhs, rhs = operands
+        assign(dst, "ir_EQ(#{value(lhs)}, #{value(rhs, lhs[:type])})")
 
       when :ne
         dst, lhs, rhs = operands
-        assign(dst, "ir_NE(#{value(lhs)}, #{value(rhs)})")
+        assign(dst, "ir_NE(#{value(lhs)}, #{value(rhs, lhs[:type])})")
 
       when :select
         dst, condition, if_true, if_false = operands
         word_type!(dst)
-        assign(dst, "ir_COND_U32(#{value(condition)}, #{value(if_true)}, #{value(if_false)})")
+        type = dst[:type]
+        assign(dst, "ir_COND_#{ir_type(type)}(#{value(condition)}, #{value(if_true, type)}, #{value(if_false, type)})")
 
       when :branch
         target = operands[0]
@@ -114,11 +127,15 @@ module CodeGen
     end
 
     def word_type!(operand)
-      if %i[b32 u32].include?(operand[:type]) && operand[:regset].nil?
+      if %i[b32 u32 s32].include?(operand[:type]) && operand[:regset].nil?
         return
       end
 
-      raise "expected b32/u32 value, got #{operand.inspect}"
+      raise "expected b32/u32/s32 value, got #{operand.inspect}"
+    end
+
+    def ir_type(type)
+      type == :s32 ? 'I32' : 'U32'
     end
 
     def variable(operand)
@@ -131,26 +148,26 @@ module CodeGen
       raise "undeclared variable or mismatched type: #{name}"
     end
 
-    def value(operand)
+    def value(operand, type = operand[:type])
       if operand[:type] == :iconst
-        return "ir_CONST_U32(static_cast<uint32_t>(#{operand[:value]}))"
+        cpp_type = type == :s32 ? 'int32_t' : 'uint32_t'
+        return "ir_CONST_#{ir_type(type)}(static_cast<#{cpp_type}>(#{operand[:value]}))"
       end
 
       if operand[:name] == @pc_name
-        return "ir_LOAD_U32(#{pc_address})"
-      end
-
-      if @mapping.key?(operand[:name]) && operand[:regset].nil? &&
+        return "ir_LOAD_#{ir_type(type)}(#{pc_address})"
+      elsif @mapping.key?(operand[:name]) && operand[:regset].nil? &&
          %i[b32 u32 s32].include?(operand[:type])
-        return "ir_CONST_U32(#{@mapping[operand[:name]]})"
+        cpp_type = type == :s32 ? 'int32_t' : 'uint32_t'
+        return "ir_CONST_#{ir_type(type)}(static_cast<#{cpp_type}>(#{@mapping[operand[:name]]}))"
       end
 
       name = variable(operand)
-      if @assigned[name]
-        return name
+      if !@assigned[name]
+        raise "read of uninitialized variable #{name}"
       end
 
-      raise "read of uninitialized variable #{name}"
+      ir_type(type) == ir_type(operand[:type]) ? name : "ir_BITCAST_#{ir_type(type)}(#{name})"
     end
 
     def assign(operand, expression)

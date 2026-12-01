@@ -5,7 +5,7 @@ require 'code_gen/ir_gen'
 module SimGen
   module IrJit
     # Expand this subset as lowering for more instructions is implemented.
-    SUPPORTED_INSTRUCTIONS = %i[add addi bne]
+    SUPPORTED_INSTRUCTIONS = %i[add addi bne sub jal auipc lui beq]
 
     module Header
       module_function
