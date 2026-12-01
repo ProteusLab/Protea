@@ -31,6 +31,8 @@ module CodeGen
       @emitter = emitter
       @mapping = mapping
       @regfiles = regfiles.to_h { |regfile| [regfile[:name], regfile] }
+      pc = regfiles.flat_map { |regfile| regfile[:regs] }.find { |reg| reg[:attrs].include?(:pc) }
+      @pc_name = pc[:name] if pc
       @variables = {}
       @assigned = {}
     end
@@ -41,7 +43,7 @@ module CodeGen
 
       when :new_var
         var = operands[0]
-        word_type!(var)
+        scalar_type!(var)
 
         name = var[:name]
         if @variables.key?(name)
@@ -61,11 +63,27 @@ module CodeGen
       when :cast
         dst, src = operands
         word_type!(dst)
+        word_type!(src)
         assign(dst, value(src))
 
       when :add
         dst, lhs, rhs = operands
+        word_type!(dst)
         assign(dst, "ir_ADD_U32(#{value(lhs)}, #{value(rhs)})")
+
+      when :ne
+        dst, lhs, rhs = operands
+        assign(dst, "ir_NE(#{value(lhs)}, #{value(rhs)})")
+
+      when :select
+        dst, condition, if_true, if_false = operands
+        word_type!(dst)
+        assign(dst, "ir_COND_U32(#{value(condition)}, #{value(if_true)}, #{value(if_false)})")
+
+      when :branch
+        target = operands[0]
+        word_type!(target)
+        @emitter.emit_line("ir_STORE(#{pc_address}, #{value(target)});")
 
       when :writeReg
         reg, src = operands
@@ -89,6 +107,12 @@ module CodeGen
 
     private
 
+    def scalar_type!(operand)
+      return if operand[:type] == :b1 && operand[:regset].nil?
+
+      word_type!(operand)
+    end
+
     def word_type!(operand)
       if %i[b32 u32].include?(operand[:type]) && operand[:regset].nil?
         return
@@ -98,7 +122,7 @@ module CodeGen
     end
 
     def variable(operand)
-      word_type!(operand)
+      scalar_type!(operand)
       name = operand[:name]
       if @variables[name] == operand[:type]
         return name
@@ -108,6 +132,19 @@ module CodeGen
     end
 
     def value(operand)
+      if operand[:type] == :iconst
+        return "ir_CONST_U32(static_cast<uint32_t>(#{operand[:value]}))"
+      end
+
+      if operand[:name] == @pc_name
+        return "ir_LOAD_U32(#{pc_address})"
+      end
+
+      if @mapping.key?(operand[:name]) && operand[:regset].nil? &&
+         %i[b32 u32 s32].include?(operand[:type])
+        return "ir_CONST_U32(#{@mapping[operand[:name]]})"
+      end
+
       name = variable(operand)
       if @assigned[name]
         return name
@@ -137,6 +174,10 @@ module CodeGen
     def register_address(regfile, index)
       offset = "offsetof(prot::state::CPU, m_#{regfile[:name]}) + sizeof(uint32_t) * #{index}"
       "ir_ADD_A(cpu, ir_CONST_ADDR(#{offset}))"
+    end
+
+    def pc_address
+      'ir_ADD_A(cpu, ir_CONST_ADDR(offsetof(prot::state::CPU, m_pc)))'
     end
  
     def zero_condition(regfile, index)

@@ -5,7 +5,7 @@ require 'code_gen/ir_gen'
 module SimGen
   module IrJit
     # Expand this subset as lowering for more instructions is implemented.
-    SUPPORTED_INSTRUCTIONS = %i[add]
+    SUPPORTED_INSTRUCTIONS = %i[add addi bne]
 
     module Header
       module_function
@@ -54,10 +54,6 @@ private:
       module_function
 
       def generate_ir_jit(input_ir)
-        pc = input_ir[:regfiles].flat_map { |regfile| regfile[:regs] }.find do |reg|
-          reg[:attrs].include?(:pc)
-        end
-
         instructions = input_ir[:instructions].select do |instruction|
           SUPPORTED_INSTRUCTIONS.include?(instruction[:name])
         end
@@ -67,6 +63,12 @@ private:
         end.join("\n\n")
 
         supported_cases = instructions.map do |instruction|
+          "  case isa::Opcode::k#{instruction[:name].to_s.upcase}: return true;"
+        end.join("\n")
+
+        branch_cases = instructions.select do |instruction|
+          instruction[:code][:tree].any? { |node| node[:name] == :branch }
+        end.map do |instruction|
           "  case isa::Opcode::k#{instruction[:name].to_s.upcase}: return true;"
         end.join("\n")
 
@@ -97,6 +99,13 @@ bool canEmitInstruction(isa::Opcode opcode) {
 bool emitInstruction(ir_ctx *ctx, ir_ref cpu, const isa::Instruction &insn) {
   switch (insn.m_opc) {
 #{emit_cases}
+  default: return false;
+  }
+}
+
+bool isBranchInstruction(isa::Opcode opcode) {
+  switch (opcode) {
+#{branch_cases}
   default: return false;
   }
 }
@@ -139,7 +148,9 @@ JitFunction IrJit::translate(const BBInfo &info) {
   for (const auto &insn : info.insns) {
     ir_ref oldPC = ir_LOAD_U32(pcAddress);
     emitInstruction(ctx, cpu, insn);
-    ir_STORE(pcAddress, ir_ADD_U32(oldPC, ir_CONST_U32(isa::getILen(insn.m_opc))));
+    if (!isBranchInstruction(insn.m_opc)) {
+      ir_STORE(pcAddress, ir_ADD_U32(oldPC, ir_CONST_U32(isa::getILen(insn.m_opc))));
+    }
     ir_STORE(countAddress, ir_ADD_U64(ir_LOAD_U64(countAddress), ir_CONST_U64(1)));
   }
   ir_RETURN(IR_UNUSED);
