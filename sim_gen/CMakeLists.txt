@@ -69,15 +69,18 @@ if(PROTEA_USE_BUNDLER)
   add_dependencies(${PROJECT_NAME} bundle-install)
 endif()
 
-add_executable(sim ${PROTEA_SIMGEN_OUTPUT_SOURCES} 
-  ${protea_simlib_SOURCE_DIR}/elf_loader.cc 
-  ${protea_simlib_SOURCE_DIR}/base_jit.cc 
-  ${protea_simlib_SOURCE_DIR}/sim.cc 
-  ${protea_simlib_SOURCE_DIR}/jit_factory.cc
+add_executable(sim ${PROTEA_SIMGEN_OUTPUT_SOURCES}
+  ${protea_simlib_SOURCE_DIR}/elf_loader.cc
+  ${protea_simlib_SOURCE_DIR}/sim.cc
   ${protea_simlib_SOURCE_DIR}/memory.cc
+  ${protea_simlib_SOURCE_DIR}/Jit/base_jit.cc
+  ${protea_simlib_SOURCE_DIR}/Jit/jit_factory.cc
   ${protea_simlib_SOURCE_DIR}/Target/${TARGET_NAME}/cpu_state_ext.cc)
   
-target_include_directories(sim PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${protea_simlib_SOURCE_DIR})
+target_include_directories(sim PRIVATE
+  ${CMAKE_CURRENT_BINARY_DIR}
+  ${protea_simlib_SOURCE_DIR}
+  ${protea_simlib_SOURCE_DIR}/Jit)
 target_link_libraries(sim elfio CLI11 fmt)
 target_compile_features(sim PRIVATE cxx_std_23)
 install(TARGETS sim)
