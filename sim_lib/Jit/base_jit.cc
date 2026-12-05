@@ -22,10 +22,10 @@ void JitEngine::step(CPU &cpu) {
       continue;
     }
 
-    auto [bbIt, wasNew] = m_cacheBB.try_emplace(pc);
+    auto [bbIt, wasNew] = m_cacheBB.try_emplace(pc, pc);
     if (wasNew) [[unlikely]] {
-      auto curAddr = bbIt->first;
       auto &bb = bbIt->second;
+      auto curAddr = bb.startPc;
 
       while (true) {
         auto bytes = cpu.m_memory->read<isa::Word>(curAddr);
@@ -43,8 +43,12 @@ void JitEngine::step(CPU &cpu) {
       }
     } else if (bbIt->second.num_exec >= kExecThreshold) [[likely]] {
       auto code = translate(bbIt->second);
-      m_tbCache.insert(pc, code);
       if (code != nullptr) [[likely]] {
+        const auto evicted = m_tbCache.insert(pc, code);
+        if (evicted.func != nullptr) {
+          onBlockEvicted(evicted.gpa);
+        }
+        
         code(cpu);
         continue;
       }

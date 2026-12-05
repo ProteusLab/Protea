@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace prot::engine {
@@ -38,10 +39,9 @@ protected:
       return entry.gpa == gpa ? entry.func : nullptr;
     }
 
-    void insert(std::uint32_t gpa, JitFunction func) {
-      get(gpa) = Entry{.func = func, .gpa = gpa};
+    [[nodiscard]] Entry insert(std::uint32_t gpa, JitFunction func) {
+      return std::exchange(get(gpa), Entry{.func = func, .gpa = gpa});
     }
-
   private:
     const Entry &get(std::uint32_t gpa) const { return m_cache[getHash(gpa)]; }
 
@@ -56,11 +56,15 @@ protected:
 
   // simple bb counting
   struct BBInfo final {
+    explicit BBInfo(isa::Addr startPc) : startPc(startPc) {}
+
+    const isa::Addr startPc;
     std::vector<isa::Instruction> insns;
     std::size_t num_exec{};
   };
 
   [[nodiscard]] const BBInfo *getBBInfo(isa::Addr pc) const;
+  virtual void onBlockEvicted(isa::Addr) {}
 
 private:
   void interpret(CPU &cpu, BBInfo &info);
