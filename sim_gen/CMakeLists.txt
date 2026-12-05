@@ -81,6 +81,14 @@ target_include_directories(sim PRIVATE
   ${CMAKE_CURRENT_BINARY_DIR}
   ${protea_simlib_SOURCE_DIR}
   ${protea_simlib_SOURCE_DIR}/Jit)
-target_link_libraries(sim elfio CLI11 fmt)
+target_link_libraries(sim PRIVATE elfio CLI11 fmt)
 target_compile_features(sim PRIVATE cxx_std_23)
+
+if(PROTEA_ENABLE_LLVM_JIT)
+  add_subdirectory("${protea_simlib_SOURCE_DIR}/Jit/Engines/llvm"
+                   "${CMAKE_CURRENT_BINARY_DIR}/jit/llvm")
+  target_compile_definitions(sim PRIVATE PROTEA_ENABLE_LLVM_JIT)
+  target_link_libraries(sim PRIVATE protea_llvm_jit)
+endif()
+
 install(TARGETS sim)

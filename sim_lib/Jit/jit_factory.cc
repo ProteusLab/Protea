@@ -1,7 +1,10 @@
 #include "jit_factory.hh"
 
 #include "Engines/cached_interpreter.hh"
-#include "Engines/llvm_jit_engine.hh"
+
+#ifdef PROTEA_ENABLE_LLVM_JIT
+#include "Engines/llvm/llvm_jit_engine.hh"
+#endif
 
 #include <algorithm>
 #include <ranges>
@@ -13,8 +16,10 @@ const std::unordered_map<std::string_view,
     JitFactory::kFactories = {
         {"cached-interp",
          []() { return std::make_unique<CachedInterpreter>(); }},
+#ifdef PROTEA_ENABLE_LLVM_JIT
         {"llvm-jit",
          []() { return std::make_unique<LlvmJitEngine>(); }},
+#endif
 };
 
 std::vector<std::string_view> JitFactory::backends() {
