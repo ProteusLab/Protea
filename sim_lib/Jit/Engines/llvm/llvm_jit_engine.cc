@@ -1,7 +1,8 @@
 #include "llvm_jit_engine.hh"
 
 #include "emitContext.hh"
-#include "runtime_symbols.hh"
+#include "llvmJit/llvm_runtime_calls.hh"
+#include "llvmJit/llvm_runtime_symbols.hh"
 
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
@@ -20,7 +21,7 @@
 namespace prot::engine {
 
 namespace {
-// FIXME currently it is a stub 
+
 using InstructionEmitter = void (*)(EmitContext &, const isa::Instruction &);
 
 InstructionEmitter findEmitter(isa::Opcode) {
@@ -103,8 +104,16 @@ JitFunction LlvmJitEngine::translate(const BBInfo &info) {
   builder.SetInsertPoint(entry);
 
   EmitContext emitContext{builder, function->getArg(0)};
+  const RuntimeCalls runtimeCalls{*module, emitContext};
   for (const auto &insn : info.insns) {
+    auto *pc = runtimeCalls.loadPC();
+    auto *length = llvm::ConstantInt::get(pc->getType(), isa::getILen(insn.m_opc));
+    emitContext.nextPc = builder.CreateAdd(pc, length, "next_pc");
+    
     findEmitter(insn.m_opc)(emitContext, insn);
+
+    runtimeCalls.storePC(emitContext.nextPc);
+    runtimeCalls.increaseICount();
   }
   builder.CreateRetVoid();
 

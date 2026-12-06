@@ -9,6 +9,7 @@ require 'sim_gen/ExecEngines/base_exec_engine'
 require 'sim_gen/Hart/hart'
 
 require_relative 'options'
+require 'fileutils'
 require 'yaml'
 
 jit_generators = {
@@ -35,6 +36,7 @@ File.write('hart.cc', SimGen::Hart::TranslationUnit.generate_hart(yaml_data))
 
 selected_jits.uniq.each do |name|
   jit_generators.fetch(name).call(yaml_data).each do |filename, content|
+    FileUtils.mkdir_p(File.dirname(filename))
     File.write(filename, content)
   end
 end
