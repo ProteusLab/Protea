@@ -1,7 +1,7 @@
 #include "llvm_jit_engine.hh"
 
 #include "emitContext.hh"
-#include "llvmJit/llvm_runtime_calls.hh"
+#include "llvmJit/llvm_instruction_emitters.hh"
 #include "llvmJit/llvm_runtime_symbols.hh"
 
 #include <llvm/ExecutionEngine/Orc/Core.h>
@@ -19,16 +19,6 @@
 #include <utility>
 
 namespace prot::engine {
-
-namespace {
-
-using InstructionEmitter = void (*)(EmitContext &, const isa::Instruction &);
-
-InstructionEmitter findEmitter(isa::Opcode) {
-  return nullptr;
-}
-
-} // namespace
 
 struct LlvmJitEngine::CodeResources {
   std::unordered_map<isa::Addr, llvm::orc::ResourceTrackerSP> trackers;
@@ -77,7 +67,6 @@ LlvmJitEngine::onBlockEvicted(isa::Addr startPc) {
 }
 
 JitFunction LlvmJitEngine::translate(const BBInfo &info) {
-  // TODO remove this check
   if (info.insns.empty() ||
       !std::ranges::all_of(info.insns, [](const isa::Instruction &insn) {
         return findEmitter(insn.m_opc) != nullptr;
@@ -103,17 +92,16 @@ JitFunction LlvmJitEngine::translate(const BBInfo &info) {
   auto *entry = llvm::BasicBlock::Create(*context, "entry", function);
   builder.SetInsertPoint(entry);
 
-  EmitContext emitContext{builder, function->getArg(0)};
-  const RuntimeCalls runtimeCalls{*module, emitContext};
+  EmitContext emitContext{*module, builder, function->getArg(0)};
   for (const auto &insn : info.insns) {
-    auto *pc = runtimeCalls.loadPC();
-    auto *length = llvm::ConstantInt::get(pc->getType(), isa::getILen(insn.m_opc));
-    emitContext.nextPc = builder.CreateAdd(pc, length, "next_pc");
-    
+    emitContext.pc = emitContext.runtimeFunctions.loadPC();
+    auto *length = llvm::ConstantInt::get(emitContext.pc->getType(), isa::getILen(insn.m_opc));
+    emitContext.nextPc = builder.CreateAdd(emitContext.pc, length, "next_pc");
+
     findEmitter(insn.m_opc)(emitContext, insn);
 
-    runtimeCalls.storePC(emitContext.nextPc);
-    runtimeCalls.increaseICount();
+    emitContext.runtimeFunctions.storePC(emitContext.nextPc);
+    emitContext.runtimeFunctions.increaseICount();
   }
   builder.CreateRetVoid();
 

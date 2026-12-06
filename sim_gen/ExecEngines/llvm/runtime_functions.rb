@@ -4,7 +4,7 @@ require 'Utility/gen_emitter'
 
 module SimGen
   module LLVMJIT
-    module RuntimeCallsHeader
+    module RuntimeFunctionsHeader
       module_function
 
       def generate_initializers(emitter, name, type, indexed)
@@ -23,13 +23,13 @@ module SimGen
 
         emitter.emit_line("[[nodiscard]] llvm::Value *load#{name}(#{index_param}) const {")
         emitter.increase_indent
-        emitter.emit_line("return context_.builder.CreateCall(read#{name}_, {context_.cpu#{index_arg}});")
+        emitter.emit_line("return builder_.CreateCall(read#{name}_, {cpu_#{index_arg}});")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
         emitter.emit_line("void store#{name}(#{store_params}) const {")
         emitter.increase_indent
-        emitter.emit_line("context_.builder.CreateCall(write#{name}_, {context_.cpu#{index_arg}, value});")
+        emitter.emit_line("builder_.CreateCall(write#{name}_, {cpu_#{index_arg}, value});")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
@@ -55,9 +55,9 @@ module SimGen
         <<~CPP
           #pragma once
 
-          #include "emitContext.hh"
           #include "llvm_runtime_symbols.hh"
 
+          #include <llvm/IR/IRBuilder.h>
           #include <llvm/IR/Module.h>
 
           #include <cstdint>
@@ -65,10 +65,10 @@ module SimGen
 
           namespace prot::engine {
 
-          class RuntimeCalls {
+          class RuntimeFunctions {
           public:
-            RuntimeCalls(llvm::Module &module, EmitContext &context) : context_(context) {
-              auto &builder = context_.builder;
+            RuntimeFunctions(llvm::Module &module, llvm::IRBuilder<> &builder, llvm::Value *cpu)
+                : builder_(builder), cpu_(cpu) {
               auto *cpuPtrType = builder.getPtrTy();
           #{initializers}
               increaseICount_ = module.getOrInsertFunction(
@@ -77,11 +77,12 @@ module SimGen
 
           #{accessors}
             void increaseICount() const {
-              context_.builder.CreateCall(increaseICount_, {context_.cpu});
+              builder_.CreateCall(increaseICount_, {cpu_});
             }
 
           private:
-            EmitContext &context_;
+            llvm::IRBuilder<> &builder_;
+            llvm::Value *cpu_;
           #{members}
             llvm::FunctionCallee increaseICount_;
           };

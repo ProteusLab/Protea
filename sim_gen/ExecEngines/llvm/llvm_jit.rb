@@ -3,7 +3,8 @@
 require 'Utility/gen_emitter'
 require 'Utility/helper_cpp'
 require 'sim_gen/CPUState/cpu_state'
-require_relative 'runtime_calls'
+require_relative 'runtime_functions'
+require_relative 'instruction_emitters'
 
 module SimGen
   module LLVMJIT
@@ -13,8 +14,12 @@ module SimGen
       registers = Helper.register_accessors(input_ir.fetch(:regfiles))
       {
         'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(registers),
-        'llvmJit/llvm_runtime_calls.hh' => RuntimeCallsHeader.generate(registers),
-        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(registers)
+        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(registers),
+        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(registers),
+        'llvmJit/llvm_instruction_emitters.hh' => InstructionEmitters.generate_header,
+        'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(
+          input_ir.fetch(:instructions), registers
+        )
       }
     end
 
@@ -34,12 +39,16 @@ module SimGen
           sizes = regs.map { |reg| reg.fetch(:size) }.uniq
           raise "Register file #{name} must have one register width" unless sizes.size == 1
 
-          { name: name, type: Utility::HelperCpp.gen_type(sizes.first), indexed: true }
+          register_accessor(name, sizes.first, indexed: true)
         end
 
         # CPUState exposes the register marked :pc as getPC/setPC.
         pc = CPUState::Helper.find_pc_reg(regfiles)
-        registers << { name: :PC, type: Utility::HelperCpp.gen_type(pc.fetch(:size)), indexed: false }
+        registers << register_accessor(:PC, pc.fetch(:size), indexed: false)
+      end
+
+      def register_accessor(name, bits, indexed:)
+        { name: name, bits: bits, type: Utility::HelperCpp.gen_type(bits), indexed: indexed }
       end
     end
 
