@@ -15,15 +15,12 @@ module SimGen
       registers = Helper.register_accessors(input_ir.fetch(:regfiles))
       instructions = input_ir.fetch(:instructions)
       memory = Helper.memory_accessors(instructions)
-      accessors = registers + memory
       interfaces = Helper.terminating_interfaces(input_ir.fetch(:interface_functions))
       runtime = Helper.emitter_runtime(registers, memory, interfaces)
-      callbacks = [{ name: :increaseICount, symbol: 'protea_increase_icount',
-                     constant: 'kIncreaseICountSymbol' }] + interfaces
       {
-        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(accessors, callbacks),
-        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(accessors, callbacks),
-        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(accessors, callbacks),
+        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(registers, memory, interfaces),
+        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(registers, memory, interfaces),
+        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(registers, memory, interfaces),
         'llvmJit/llvm_instruction_emitters.hh' => InstructionEmitters.generate_header,
         'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(instructions, runtime)
       }
@@ -45,21 +42,13 @@ module SimGen
           sizes = regs.map { |reg| reg.fetch(:size) }.uniq
           raise "Register file #{name} must have one register width" unless sizes.size == 1
 
-          register_accessor(name, sizes.first, indexed: true)
+          zero_indices = regs.each_index.select { |index| regs[index].fetch(:attrs).include?(:zero) }
+          accessor(name, sizes.first).merge(index_bits: 32, zero_indices: zero_indices)
         end
 
         # CPUState exposes the register marked :pc as getPC/setPC.
         pc = CPUState::Helper.find_pc_reg(regfiles)
-        registers << register_accessor(:PC, pc.fetch(:size), indexed: false)
-      end
-
-      def register_accessor(name, bits, indexed:)
-        type = Utility::HelperCpp.gen_type(bits)
-        index_bits = indexed ? 32 : nil
-        accessor(name, bits).merge(
-          type: type, abi_type: type, index_bits: index_bits,
-          index_type: index_bits && "std::uint#{index_bits}_t"
-        )
+        registers << accessor(:PC, pc.fetch(:size))
       end
 
       def accessor(name, bits)
@@ -75,8 +64,7 @@ module SimGen
 
         (widths.uniq.sort & [8, 16, 32, 64]).map do |bits|
           accessor("Memory#{bits}", bits).merge(
-            type: Utility::HelperCpp.gen_type(bits),
-            abi_type: 'std::uint64_t', index_type: 'isa::Addr', memory: true
+            type: Utility::HelperCpp.gen_type(bits)
           )
         end
       end
@@ -96,8 +84,8 @@ module SimGen
 
       def emitter_runtime(registers, memory, interfaces)
         supported_registers = registers.select { |register| [32, 64].include?(register.fetch(:bits)) }
-        indexed = supported_registers.select { |register| register.fetch(:index_bits) }
-        pc = supported_registers.find { |register| !register.fetch(:index_bits) }
+        indexed = indexed_registers(supported_registers)
+        pc = supported_registers.find { |register| !register[:index_bits] }
         {
           registers: indexed.to_h { |register| [register.fetch(:name), register] },
           pc_bits: pc&.fetch(:bits),
@@ -105,19 +93,26 @@ module SimGen
           callbacks: interfaces.to_h { |interface| [interface.fetch(:name), interface.fetch(:name)] }
         }
       end
+
+      def indexed_registers(registers)
+        registers.select { |register| register[:index_bits] }
+      end
     end
 
     module Header
       module_function
 
-      def generate_runtime_symbols(accessors, callbacks)
+      def generate_runtime_symbols(registers, memory, callbacks)
         emitter = Utility::GenEmitter.new
-        accessors.each do |access|
+        Helper.indexed_registers(registers).each do |register|
+          name = register.fetch(:name)
+          emitter.emit_line(%(inline constexpr char k#{name}DataSymbol[] = "protea_data_#{name}";))
+        end
+        memory.each do |access|
           name = access.fetch(:name)
           emitter.emit_line(%(inline constexpr char kRead#{name}Symbol[] = "protea_read_#{name}";))
           emitter.emit_line(%(inline constexpr char kWrite#{name}Symbol[] = "protea_write_#{name}";))
         end
-        emitter.emit_blank_line unless accessors.empty?
         callbacks.each do |callback|
           emitter.emit_line(%(inline constexpr char #{callback.fetch(:constant)}[] = "#{callback.fetch(:symbol)}";))
         end
@@ -146,41 +141,32 @@ module SimGen
     module TranslationUnit
       module_function
 
-      def generate_accessors(emitter, access)
+      def generate_memory_accessors(emitter, access)
         name = access.fetch(:name)
         value_type = access.fetch(:type)
-        abi_type = access.fetch(:abi_type)
-        index_type = access.fetch(:index_type)
-        index_param = index_type ? ", #{index_type} index" : ''
-        if access[:memory]
-          read = "cpu->m_memory->read<#{value_type}>(index)"
-          write = "cpu->m_memory->write<#{value_type}>(index, static_cast<#{value_type}>(value))"
-        elsif index_type
-          read = "cpu->get#{name}<#{value_type}>(index)"
-          write = "cpu->set#{name}(index, value)"
-        else
-          read = "cpu->get#{name}()"
-          write = "cpu->set#{name}(value)"
-        end
-
-        emitter.emit_line("#{abi_type} read#{name}(state::CPU *cpu#{index_param}) {")
+        emitter.emit_line("std::uint64_t read#{name}(state::CPU *cpu, isa::Addr address) {")
         emitter.increase_indent
-        emitter.emit_line("return #{read};")
+        emitter.emit_line("return cpu->m_memory->read<#{value_type}>(address);")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
-        emitter.emit_line("void write#{name}(state::CPU *cpu#{index_param}, #{abi_type} value) {")
+        emitter.emit_line("void write#{name}(state::CPU *cpu, isa::Addr address, std::uint64_t value) {")
         emitter.increase_indent
-        emitter.emit_line("#{write};")
+        emitter.emit_line("cpu->m_memory->write<#{value_type}>(address, static_cast<#{value_type}>(value));")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
       end
 
-      def generate_symbols(accessors, callbacks)
+      def generate_symbols(registers, memory, callbacks)
         emitter = Utility::GenEmitter.new
         emitter.increase_indent
-        accessors.each do |access|
+        registers.each do |register|
+          name = register.fetch(:name)
+          emitter.emit_line("symbols[jit.mangleAndIntern(k#{name}DataSymbol)] = {")
+          emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&data#{name}), flags};")
+        end
+        memory.each do |access|
           name = access.fetch(:name)
           emitter.emit_line("symbols[jit.mangleAndIntern(kRead#{name}Symbol)] = {")
           emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&read#{name}), flags};")
@@ -195,10 +181,20 @@ module SimGen
         emitter.to_s
       end
 
-      def generate_runtime_symbols(entries, callbacks)
+      def generate_runtime_symbols(registers, memory, callbacks)
+        indexed = Helper.indexed_registers(registers)
         accessors = Utility::GenEmitter.new
-        entries.each do |access|
-          generate_accessors(accessors, access)
+        indexed.each do |register|
+          name = register.fetch(:name)
+          accessors.emit_line("void *data#{name}(state::CPU *cpu) noexcept {")
+          accessors.increase_indent
+          accessors.emit_line("return cpu->m_#{name}.data();")
+          accessors.decrease_indent
+          accessors.emit_line('}')
+          accessors.emit_blank_line
+        end
+        memory.each do |access|
+          generate_memory_accessors(accessors, access)
         end
         callbacks.each do |callback|
           name = callback.fetch(:name)
@@ -209,7 +205,7 @@ module SimGen
           accessors.emit_line('}')
           accessors.emit_blank_line
         end
-        symbols = generate_symbols(entries, callbacks)
+        symbols = generate_symbols(indexed, memory, callbacks)
 
         <<~CPP
           #include "llvm_runtime_symbols.hh"

@@ -7,51 +7,62 @@ module SimGen
     module RuntimeFunctionsHeader
       module_function
 
-      def generate_initializers(emitter, access)
+      def generate_memory_initializers(emitter, access)
         name = access.fetch(:name)
-        abi_type = access.fetch(:abi_type)
-        index_type = access.fetch(:index_type)
-        index_arg = index_type ? ", builder.getIntNTy(std::numeric_limits<#{index_type}>::digits)" : ''
-        emitter.emit_line("auto *type#{name} = builder.getIntNTy(std::numeric_limits<#{abi_type}>::digits);")
         emitter.emit_line("read#{name}_ = module.getOrInsertFunction(")
-        emitter.emit_line("    kRead#{name}Symbol, type#{name}, cpuPtrType#{index_arg});")
+        emitter.emit_line("    kRead#{name}Symbol, builder.getInt64Ty(), cpuPtrType, addressType);")
         emitter.emit_line("write#{name}_ = module.getOrInsertFunction(")
-        emitter.emit_line("    kWrite#{name}Symbol, builder.getVoidTy(), cpuPtrType#{index_arg}, type#{name});")
+        emitter.emit_line("    kWrite#{name}Symbol, builder.getVoidTy(), cpuPtrType, addressType, builder.getInt64Ty());")
       end
 
-      def generate_accessors(emitter, access)
+      def generate_memory_accessors(emitter, access)
         name = access.fetch(:name)
-        indexed = access.fetch(:index_type)
-        index_param = indexed ? 'llvm::Value *index' : ''
-        index_arg = indexed ? ', index' : ''
-        store_params = indexed ? "#{index_param}, llvm::Value *value" : 'llvm::Value *value'
-        if access[:memory]
-          index_arg = ', memoryAddress(index)'
-          stored_value = 'builder_.CreateZExtOrTrunc(value, builder_.getInt64Ty())'
-        else
-          stored_value = 'value'
-        end
-
-        emitter.emit_line("[[nodiscard]] llvm::Value *#{access.fetch(:load)}(#{index_param}) const {")
+        emitter.emit_line("[[nodiscard]] llvm::Value *#{access.fetch(:load)}(llvm::Value *address) const {")
         emitter.increase_indent
-        if access[:memory]
-          emitter.emit_line("auto *value = builder_.CreateCall(read#{name}_, {cpu_#{index_arg}});")
-          emitter.emit_line("return builder_.CreateZExtOrTrunc(value, builder_.getIntNTy(#{access.fetch(:bits)}));")
-        else
-          emitter.emit_line("return builder_.CreateCall(read#{name}_, {cpu_#{index_arg}});")
-        end
+        emitter.emit_line("auto *value = builder_.CreateCall(read#{name}_, {cpu_, memoryAddress(address)});")
+        emitter.emit_line("return builder_.CreateZExtOrTrunc(value, builder_.getIntNTy(#{access.fetch(:bits)}));")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
-        emitter.emit_line("void #{access.fetch(:store)}(#{store_params}) const {")
+        emitter.emit_line("void #{access.fetch(:store)}(llvm::Value *address, llvm::Value *value) const {")
         emitter.increase_indent
-        emitter.emit_line("builder_.CreateCall(write#{name}_, {cpu_#{index_arg}, #{stored_value}});")
+        emitter.emit_line('auto *stored = builder_.CreateZExtOrTrunc(value, builder_.getInt64Ty());')
+        emitter.emit_line("builder_.CreateCall(write#{name}_, {cpu_, memoryAddress(address), stored});")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
       end
 
-      def generate(entries, callbacks)
+      def generate_register_accessors(emitter, register)
+        name = register.fetch(:name)
+        type = "builder_.getIntNTy(#{register.fetch(:bits)})"
+        indexed = register[:index_bits]
+        index_param = indexed ? 'llvm::ConstantInt *index' : ''
+        address = indexed ? "builder_.CreateGEP(#{type}, data#{name}_, index)" : 'pcAddress_'
+        store_params = indexed ? "#{index_param}, llvm::Value *value" : 'llvm::Value *value'
+
+        emitter.emit_line("[[nodiscard]] llvm::Value *#{register.fetch(:load)}(#{index_param}) const {")
+        emitter.increase_indent
+        emitter.emit_line("return builder_.CreateLoad(#{type}, #{address});")
+        emitter.decrease_indent
+        emitter.emit_line('}')
+        emitter.emit_blank_line
+        emitter.emit_line("void #{register.fetch(:store)}(#{store_params}) const {")
+        emitter.increase_indent
+        if indexed
+          register.fetch(:zero_indices).each do |index|
+            emitter.emit_line("if (index->equalsInt(#{index})) {")
+            emitter.emit_line('  return;')
+            emitter.emit_line('}')
+          end
+        end
+        emitter.emit_line("builder_.CreateStore(value, #{address});")
+        emitter.decrease_indent
+        emitter.emit_line('}')
+        emitter.emit_blank_line
+      end
+
+      def generate(registers, memory, callbacks)
         initializers = Utility::GenEmitter.new(4)
         initializers.increase_indent
         accessors = Utility::GenEmitter.new
@@ -59,10 +70,23 @@ module SimGen
         members = Utility::GenEmitter.new
         members.increase_indent
 
-        entries.each do |access|
+        registers.each { |register| generate_register_accessors(accessors, register) }
+        Helper.indexed_registers(registers).each do |register|
+          name = register.fetch(:name)
+          initializers.emit_line("auto data#{name} = module.getOrInsertFunction(k#{name}DataSymbol, cpuPtrType, cpuPtrType);")
+          initializers.emit_line("auto *call#{name} = builder.CreateCall(data#{name}, {cpu_});")
+          initializers.emit_line("call#{name}->setDoesNotAccessMemory();")
+          initializers.emit_line("call#{name}->setDoesNotThrow();")
+          initializers.emit_line("call#{name}->addFnAttr(llvm::Attribute::WillReturn);")
+          initializers.emit_line("data#{name}_ = call#{name};")
+          members.emit_line("llvm::Value *data#{name}_;")
+        end
+
+        initializers.emit_line('auto *addressType = builder.getIntNTy(std::numeric_limits<isa::Addr>::digits);') unless memory.empty?
+        memory.each do |access|
           name = access.fetch(:name)
-          generate_initializers(initializers, access)
-          generate_accessors(accessors, access)
+          generate_memory_initializers(initializers, access)
+          generate_memory_accessors(accessors, access)
           members.emit_line("llvm::FunctionCallee read#{name}_;")
           members.emit_line("llvm::FunctionCallee write#{name}_;")
         end
@@ -84,6 +108,7 @@ module SimGen
           #pragma once
 
           #include "llvm_runtime_symbols.hh"
+          #include "cpu_state.hh"
 
           #include <llvm/IR/IRBuilder.h>
           #include <llvm/IR/Module.h>
@@ -91,21 +116,34 @@ module SimGen
           #include <cstddef>
           #include <cstdint>
           #include <limits>
-
-          #include "isa.hh"
+          #include <type_traits>
 
           namespace prot::engine {
 
           class RuntimeFunctions {
+            static_assert(std::is_standard_layout_v<state::CPU>);
+
           public:
             RuntimeFunctions(llvm::Module &module, llvm::IRBuilder<> &builder, llvm::Value *cpu)
-                : builder_(builder), cpu_(cpu) {
+                : builder_(builder), cpu_(cpu),
+                  pcAddress_(cpuFieldAddress(offsetof(state::CPU, m_pc))),
+                  icountAddress_(cpuFieldAddress(offsetof(state::CPU, m_icount))) {
               auto *cpuPtrType = builder.getPtrTy();
           #{initializers}
             }
 
           #{accessors}
+            void increaseICount() const {
+              auto *type = builder_.getIntNTy(std::numeric_limits<std::size_t>::digits);
+              auto *count = builder_.CreateLoad(type, icountAddress_);
+              builder_.CreateStore(builder_.CreateAdd(count, llvm::ConstantInt::get(type, 1)), icountAddress_);
+            }
+
           private:
+            llvm::Value *cpuFieldAddress(std::size_t offset) const {
+              return builder_.CreateConstGEP1_64(builder_.getInt8Ty(), cpu_, offset);
+            }
+
             llvm::Value *memoryAddress(llvm::Value *address) const {
               auto *type = builder_.getIntNTy(std::numeric_limits<isa::Addr>::digits);
               return builder_.CreateZExtOrTrunc(address, type);
@@ -113,6 +151,8 @@ module SimGen
 
             llvm::IRBuilder<> &builder_;
             llvm::Value *cpu_;
+            llvm::Value *pcAddress_;
+            llvm::Value *icountAddress_;
           #{members}
           };
 
