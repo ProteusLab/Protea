@@ -48,7 +48,7 @@ void JitEngine::step(CPU &cpu) {
         if (evicted.func != nullptr) {
           onBlockEvicted(evicted.gpa);
         }
-        
+
         code(cpu);
         continue;
       }

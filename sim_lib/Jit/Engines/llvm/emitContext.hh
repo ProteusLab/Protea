@@ -5,7 +5,8 @@
 namespace prot::engine {
 
 struct EmitContext {
-  EmitContext(llvm::Module &module, llvm::IRBuilder<> &builder, llvm::Value *cpu)
+  EmitContext(llvm::Module &module, llvm::IRBuilder<> &builder,
+              llvm::Value *cpu)
       : builder(builder), runtimeFunctions(module, builder, cpu) {}
 
   llvm::IRBuilder<> &builder;

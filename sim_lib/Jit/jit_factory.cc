@@ -17,8 +17,7 @@ const std::unordered_map<std::string_view,
         {"cached-interp",
          []() { return std::make_unique<CachedInterpreter>(); }},
 #ifdef PROTEA_ENABLE_LLVM_JIT
-        {"llvm-jit",
-         []() { return std::make_unique<LlvmJitEngine>(); }},
+        {"llvm-jit", []() { return std::make_unique<LlvmJitEngine>(); }},
 #endif
 };
 

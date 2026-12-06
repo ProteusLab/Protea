@@ -42,6 +42,7 @@ protected:
     [[nodiscard]] Entry insert(std::uint32_t gpa, JitFunction func) {
       return std::exchange(get(gpa), Entry{.func = func, .gpa = gpa});
     }
+
   private:
     const Entry &get(std::uint32_t gpa) const { return m_cache[getHash(gpa)]; }
 

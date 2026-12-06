@@ -71,17 +71,18 @@ struct LlvmJitEngine::OptimizationPipeline {
 LlvmJitEngine::LlvmJitEngine()
     : codeResources_(std::make_unique<CodeResources>()),
       optimizationPipeline_(std::make_unique<OptimizationPipeline>()) {
-  if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter()) {
+  if (llvm::InitializeNativeTarget() ||
+      llvm::InitializeNativeTargetAsmPrinter()) {
     throw std::runtime_error("Failed to initialize the native LLVM target");
   }
 
   auto jit = llvm::orc::LLJITBuilder().create();
   if (!jit) {
     throw std::runtime_error("Failed to create LLVM JIT: " +
-                              llvm::toString(jit.takeError()));
+                             llvm::toString(jit.takeError()));
   }
   jit_ = std::move(*jit);
-  
+
   if (auto error = registerRuntimeSymbols(*jit_)) {
     throw std::runtime_error("Failed to register LLVM runtime symbols: " +
                              llvm::toString(std::move(error)));
@@ -90,8 +91,7 @@ LlvmJitEngine::LlvmJitEngine()
 
 LlvmJitEngine::~LlvmJitEngine() = default;
 
-void 
-LlvmJitEngine::onBlockEvicted(isa::Addr startPc) {
+void LlvmJitEngine::onBlockEvicted(isa::Addr startPc) {
   if (auto error = codeResources_->remove(startPc)) {
     throw std::runtime_error("Failed to remove JIT block at PC " +
                              std::to_string(startPc) + ": " +
@@ -128,7 +128,8 @@ JitFunction LlvmJitEngine::translate(const BBInfo &info) {
   EmitContext emitContext{*module, builder, function->getArg(0)};
   for (const auto &insn : info.insns) {
     emitContext.pc = emitContext.runtimeFunctions.loadPC();
-    auto *length = llvm::ConstantInt::get(emitContext.pc->getType(), isa::getILen(insn.m_opc));
+    auto *length = llvm::ConstantInt::get(emitContext.pc->getType(),
+                                          isa::getILen(insn.m_opc));
     emitContext.nextPc = builder.CreateAdd(emitContext.pc, length, "next_pc");
 
     findEmitter(insn.m_opc)(emitContext, insn);
