@@ -11,7 +11,7 @@ CPMAddPackage(
     "LLVM_INCLUDE_TESTS OFF")
 
 include("${llvm_BINARY_DIR}/lib${LLVM_LIBDIR_SUFFIX}/cmake/llvm/LLVMConfig.cmake")
-llvm_map_components_to_libnames(PROTEA_LLVM_LIBRARIES core orcjit native)
+llvm_map_components_to_libnames(PROTEA_LLVM_LIBRARIES core orcjit native passes)
 separate_arguments(PROTEA_LLVM_DEFINITIONS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 
 add_library(protea_llvm_jit STATIC llvm_jit_engine.cc ${PROTEA_LLVM_SOURCE})

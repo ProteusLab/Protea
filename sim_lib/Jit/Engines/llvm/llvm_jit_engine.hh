@@ -22,9 +22,11 @@ public:
 
 private:
   struct CodeResources;
+  struct OptimizationPipeline;
 
   std::unique_ptr<llvm::orc::LLJIT> jit_;
   std::unique_ptr<CodeResources> codeResources_;
+  std::unique_ptr<OptimizationPipeline> optimizationPipeline_;
 
   JitFunction translate(const BBInfo &info) override;
   void onBlockEvicted(isa::Addr startPc) override;

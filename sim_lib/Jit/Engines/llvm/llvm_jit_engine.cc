@@ -9,8 +9,12 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/TargetSelect.h>
+#include <llvm/Transforms/InstCombine/InstCombine.h>
+#include <llvm/Transforms/Scalar/DeadStoreElimination.h>
+#include <llvm/Transforms/Scalar/EarlyCSE.h>
 
 #include <algorithm>
 #include <stdexcept>
@@ -36,8 +40,37 @@ struct LlvmJitEngine::CodeResources {
   }
 };
 
+struct LlvmJitEngine::OptimizationPipeline {
+  llvm::FunctionAnalysisManager functionAnalyses;
+  llvm::ModuleAnalysisManager moduleAnalyses;
+  llvm::FunctionPassManager passes;
+
+  OptimizationPipeline() {
+    llvm::PassBuilder passBuilder;
+    passBuilder.registerFunctionAnalyses(functionAnalyses);
+    passBuilder.registerModuleAnalyses(moduleAnalyses);
+    functionAnalyses.registerPass([this] {
+      return llvm::ModuleAnalysisManagerFunctionProxy(moduleAnalyses);
+    });
+    moduleAnalyses.registerPass([this] {
+      return llvm::FunctionAnalysisManagerModuleProxy(functionAnalyses);
+    });
+
+    passes.addPass(llvm::InstCombinePass());
+    passes.addPass(llvm::EarlyCSEPass());
+    passes.addPass(llvm::DSEPass());
+  }
+
+  void run(llvm::Function &function) {
+    passes.run(function, functionAnalyses);
+    functionAnalyses.clear();
+    moduleAnalyses.clear();
+  }
+};
+
 LlvmJitEngine::LlvmJitEngine()
-    : codeResources_(std::make_unique<CodeResources>()) {
+    : codeResources_(std::make_unique<CodeResources>()),
+      optimizationPipeline_(std::make_unique<OptimizationPipeline>()) {
   if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter()) {
     throw std::runtime_error("Failed to initialize the native LLVM target");
   }
@@ -108,6 +141,8 @@ JitFunction LlvmJitEngine::translate(const BBInfo &info) {
   if (llvm::verifyFunction(*function)) {
     throw std::runtime_error("Invalid LLVM IR for " + functionName);
   }
+
+  optimizationPipeline_->run(*function);
 
   auto tracker = jit_->getMainJITDylib().createResourceTracker();
   if (!codeResources_->trackers.try_emplace(info.startPc, tracker).second) {
