@@ -45,6 +45,8 @@ set(PROTEA_SIMGEN_OUTPUT_FILES
   ${PROTEA_SIMGEN_OUTPUT_SOURCES}
 )
 
+set(IR_YAML_FILE ${protea_irgen_BINARY_DIR}/IR.yaml)
+
 if(PROTEA_USE_BUNDLER)
   set(PROTEA_RUBY_COMMAND ${BUNDLE_PATH} exec ruby)
 else()
@@ -54,37 +56,11 @@ else()
       ${Ruby_EXECUTABLE})
 endif()
 
-add_executable(sim ${PROTEA_SIMGEN_OUTPUT_SOURCES}
-  ${protea_simlib_SOURCE_DIR}/elf_loader.cc
-  ${protea_simlib_SOURCE_DIR}/sim.cc
-  ${protea_simlib_SOURCE_DIR}/memory.cc
-  ${protea_simlib_SOURCE_DIR}/Jit/base_jit.cc
-  ${protea_simlib_SOURCE_DIR}/Jit/jit_factory.cc
-  ${protea_simlib_SOURCE_DIR}/Target/${TARGET_NAME}/cpu_state_ext.cc)
-  
-target_include_directories(sim PRIVATE
-  ${CMAKE_CURRENT_BINARY_DIR}
-  ${protea_simlib_SOURCE_DIR}
-  ${protea_simlib_SOURCE_DIR}/Jit)
-target_link_libraries(sim PRIVATE elfio CLI11 fmt)
-target_compile_features(sim PRIVATE cxx_std_23)
-
-if(PROTEA_ENABLE_LLVM_JIT)
-  include(ExecEngines/llvm/SimGen.cmake)
-  
-  add_subdirectory("${protea_simlib_SOURCE_DIR}/Jit/Engines/llvm"
-                   "${CMAKE_CURRENT_BINARY_DIR}/jit/llvm")
-  target_compile_definitions(sim PRIVATE PROTEA_ENABLE_LLVM_JIT)
-  target_link_libraries(sim PRIVATE protea_llvm_jit)
-endif()
-
-add_custom_command(
+add_custom_command(DEPENDS
   OUTPUT ${PROTEA_SIMGEN_OUTPUT_FILES}
-  COMMAND ${PROTEA_RUBY_COMMAND} "${CMAKE_CURRENT_SOURCE_DIR}/sim_gen.rb" "${NATIVE_IR_FILE}"
-          ${PROTEA_SIMGEN_ARGS}
-  DEPENDS protea_irgen "${CMAKE_CURRENT_SOURCE_DIR}/sim_gen.rb" "${NATIVE_IR_FILE}"
+  COMMAND ${PROTEA_RUBY_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/sim_gen.rb ${IR_YAML_FILE}
+  DEPENDS protea_irgen
   COMMENT "Running ${PROJECT_NAME}"
-  VERBATIM
 )
 add_custom_target(${PROJECT_NAME} ALL DEPENDS ${PROTEA_SIMGEN_OUTPUT_FILES})
 add_dependencies(${PROJECT_NAME} protea_irgen)
@@ -93,4 +69,15 @@ if(PROTEA_USE_BUNDLER)
   add_dependencies(${PROJECT_NAME} bundle-install)
 endif()
 
+add_executable(sim ${PROTEA_SIMGEN_OUTPUT_SOURCES} 
+  ${protea_simlib_SOURCE_DIR}/elf_loader.cc 
+  ${protea_simlib_SOURCE_DIR}/base_jit.cc 
+  ${protea_simlib_SOURCE_DIR}/sim.cc 
+  ${protea_simlib_SOURCE_DIR}/jit_factory.cc
+  ${protea_simlib_SOURCE_DIR}/memory.cc
+  ${protea_simlib_SOURCE_DIR}/Target/${TARGET_NAME}/cpu_state_ext.cc)
+  
+target_include_directories(sim PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${protea_simlib_SOURCE_DIR})
+target_link_libraries(sim elfio CLI11 fmt)
+target_compile_features(sim PRIVATE cxx_std_23)
 install(TARGETS sim)

@@ -91,11 +91,11 @@ module CodeGen
         dst = @mapping[operation[:oprnds][0][:name]] || operation[:oprnds][0][:name]
         src = @mapping[operation[:oprnds][1][:name]] || operation[:oprnds][1][:name]
         src = src.nil? ? operation[:oprnds][1][:value] : src
-        dst_type, src_type = operation[:oprnds].map { |operand| operand.fetch(:type) }
-        cast_type = Utility::HelperCpp.gen_type(dst_type)
-        if Utility.sign_extend_cast?(dst_type, src_type)
-          shift = Utility.get_type(dst_type).bitsize - Utility.get_type(src_type).bitsize
-          @emitter.emit_line("#{dst} = (static_cast<#{cast_type}>(#{src}) << #{shift}) >> #{shift};")
+        bitsize_dst = Utility.get_type(operation[:oprnds][0][:type]).bitsize
+        bitsize_src = Utility.get_type(operation[:oprnds][1][:type]).bitsize
+        cast_type = Utility::HelperCpp.gen_type(operation[:oprnds][0][:type])
+        if Utility.get_type(operation[:oprnds][0][:type]).typeof == :s && bitsize_src < bitsize_dst
+          @emitter.emit_line("#{dst} = (static_cast<#{cast_type}>(#{src}) << #{bitsize_dst - bitsize_src}) >> #{bitsize_dst - bitsize_src};")
         else
           @emitter.emit_line("#{dst} = static_cast<#{cast_type}>(#{src});")
         end
