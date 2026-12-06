@@ -4,9 +4,6 @@ require 'code_gen/ir_gen'
 
 module SimGen
   module IrJit
-    # Expand this subset as lowering for more instructions is implemented.
-    SUPPORTED_INSTRUCTIONS = %i[add addi bne sub jal auipc lui beq]
-
     module Header
       module_function
 
@@ -54,9 +51,7 @@ private:
       module_function
 
       def generate_ir_jit(input_ir)
-        instructions = input_ir[:instructions].select do |instruction|
-          SUPPORTED_INSTRUCTIONS.include?(instruction[:name])
-        end
+        instructions = input_ir[:instructions]
 
         functions = instructions.map do |instruction|
           CodeGen::IrGenerator.generate_function(instruction, input_ir[:regfiles])
@@ -86,6 +81,20 @@ private:
 
 namespace prot::engine {
 namespace {
+
+template <typename T>
+uint32_t readMemory(CPU *cpu, uint32_t addr) noexcept {
+  return cpu->m_memory->read<T>(addr);
+}
+
+template <typename T>
+void writeMemory(CPU *cpu, uint32_t addr, uint32_t value) noexcept {
+  cpu->m_memory->write(addr, static_cast<T>(value));
+}
+
+void callSysCall(CPU *cpu) noexcept {
+  cpu->sysCall();
+}
 
 #{functions}
 
