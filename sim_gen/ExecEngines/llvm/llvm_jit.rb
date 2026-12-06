@@ -12,13 +12,16 @@ module SimGen
 
     def generate_files(input_ir)
       registers = Helper.register_accessors(input_ir.fetch(:regfiles))
+      instructions = input_ir.fetch(:instructions)
+      memory = Helper.memory_accessors(instructions)
+      accessors = registers + memory
       {
-        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(registers),
-        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(registers),
-        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(registers),
+        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(accessors),
+        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(accessors),
+        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(accessors),
         'llvmJit/llvm_instruction_emitters.hh' => InstructionEmitters.generate_header,
         'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(
-          input_ir.fetch(:instructions), registers
+          instructions, registers, memory.map { |access| access.fetch(:bits) }
         )
       }
     end
@@ -48,21 +51,39 @@ module SimGen
       end
 
       def register_accessor(name, bits, indexed:)
-        { name: name, bits: bits, type: Utility::HelperCpp.gen_type(bits), indexed: indexed }
+        type = Utility::HelperCpp.gen_type(bits)
+        { name: name, bits: bits, type: type, abi_type: type,
+          index_type: indexed ? 'std::uint32_t' : nil }
+      end
+
+      def memory_accessors(instructions)
+        widths = instructions.flat_map do |instruction|
+          instruction.fetch(:code).fetch(:tree).filter_map do |node|
+            case node.fetch(:name)
+              when :readMem then node.fetch(:oprnds).fetch(0)
+              when :writeMem then node.fetch(:oprnds).fetch(1)
+            end
+          end
+        end.map { |operand| Utility.get_type(operand.fetch(:type)).bitsize }
+
+        (widths.uniq.sort & [8, 16, 32, 64]).map do |bits|
+          { name: "Memory#{bits}", bits: bits, type: Utility::HelperCpp.gen_type(bits),
+            abi_type: 'std::uint64_t', index_type: 'isa::Addr', memory: true }
+        end
       end
     end
 
     module Header
       module_function
 
-      def generate_runtime_symbols(registers)
+      def generate_runtime_symbols(accessors)
         emitter = Utility::GenEmitter.new
-        registers.each do |register|
-          name = register.fetch(:name)
+        accessors.each do |access|
+          name = access.fetch(:name)
           emitter.emit_line(%(inline constexpr char kRead#{name}Symbol[] = "protea_read_#{name}";))
           emitter.emit_line(%(inline constexpr char kWrite#{name}Symbol[] = "protea_write_#{name}";))
         end
-        declarations = registers.empty? ? '' : "#{emitter}\n\n"
+        declarations = accessors.empty? ? '' : "#{emitter}\n\n"
 
         <<~CPP
           #pragma once
@@ -88,34 +109,42 @@ module SimGen
     module TranslationUnit
       module_function
 
-      def generate_register_accessors(emitter, register)
-        name = register.fetch(:name)
-        reg_type = register.fetch(:type)
-        indexed = register.fetch(:indexed)
-        index_param = indexed ? ', std::uint32_t reg' : ''
-        read_type = indexed ? "<#{reg_type}>" : ''
-        read_args = indexed ? 'reg' : ''
-        write_args = indexed ? 'reg, value' : 'value'
+      def generate_accessors(emitter, access)
+        name = access.fetch(:name)
+        value_type = access.fetch(:type)
+        abi_type = access.fetch(:abi_type)
+        index_type = access.fetch(:index_type)
+        index_param = index_type ? ", #{index_type} index" : ''
+        if access[:memory]
+          read = "cpu->m_memory->read<#{value_type}>(index)"
+          write = "cpu->m_memory->write<#{value_type}>(index, static_cast<#{value_type}>(value))"
+        elsif index_type
+          read = "cpu->get#{name}<#{value_type}>(index)"
+          write = "cpu->set#{name}(index, value)"
+        else
+          read = "cpu->get#{name}()"
+          write = "cpu->set#{name}(value)"
+        end
 
-        emitter.emit_line("#{reg_type} read#{name}(state::CPU *cpu#{index_param}) {")
+        emitter.emit_line("#{abi_type} read#{name}(state::CPU *cpu#{index_param}) {")
         emitter.increase_indent
-        emitter.emit_line("return cpu->get#{name}#{read_type}(#{read_args});")
+        emitter.emit_line("return #{read};")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
-        emitter.emit_line("void write#{name}(state::CPU *cpu#{index_param}, #{reg_type} value) {")
+        emitter.emit_line("void write#{name}(state::CPU *cpu#{index_param}, #{abi_type} value) {")
         emitter.increase_indent
-        emitter.emit_line("cpu->set#{name}(#{write_args});")
+        emitter.emit_line("#{write};")
         emitter.decrease_indent
         emitter.emit_line('}')
         emitter.emit_blank_line
       end
 
-      def generate_register_symbols(registers)
+      def generate_symbols(accessors)
         emitter = Utility::GenEmitter.new
         emitter.increase_indent
-        registers.each do |register|
-          name = register.fetch(:name)
+        accessors.each do |access|
+          name = access.fetch(:name)
           emitter.emit_line("symbols[jit.mangleAndIntern(kRead#{name}Symbol)] = {")
           emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&read#{name}), flags};")
           emitter.emit_line("symbols[jit.mangleAndIntern(kWrite#{name}Symbol)] = {")
@@ -125,13 +154,13 @@ module SimGen
         emitter.to_s
       end
 
-      def generate_runtime_symbols(registers)
+      def generate_runtime_symbols(entries)
         accessors = Utility::GenEmitter.new
-        registers.each do |register|
-          generate_register_accessors(accessors, register)
+        entries.each do |access|
+          generate_accessors(accessors, access)
         end
-        accessors.emit_blank_line unless registers.empty?
-        symbols = generate_register_symbols(registers)
+        accessors.emit_blank_line unless entries.empty?
+        symbols = generate_symbols(entries)
 
         <<~CPP
           #include "llvm_runtime_symbols.hh"

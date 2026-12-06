@@ -8,10 +8,11 @@ module CodeGen
     class UnsupportedOperation < StandardError; end
     private_constant :UnsupportedOperation
 
-    def initialize(emitter, operand_slots, register_widths)
+    def initialize(emitter, operand_slots, register_widths, memory_widths = [])
       @emitter = emitter
       @operand_slots = operand_slots
       @register_widths = register_widths
+      @memory_widths = memory_widths
       @values = {}
       @next_value = 0
     end
@@ -134,6 +135,31 @@ module CodeGen
       "ctx.runtimeFunctions.store#{name}(#{index}, #{value(src, bits)})"
     end
 
+    def memory_width(operand)
+      bits = width(operand)
+      raise UnsupportedOperation, "unsupported #{bits}-bit memory access" unless @memory_widths.include?(bits)
+
+      bits
+    end
+
+    def generate_extract(dst, src, high, low)
+      high_bit = high.fetch(:value)
+      low_bit = low.fetch(:value)
+      source_width = width(src)
+      result_width = width(dst)
+      unless high_bit.is_a?(Integer) && low_bit.is_a?(Integer) &&
+             0 <= low_bit && low_bit <= high_bit && high_bit < source_width &&
+             high_bit - low_bit + 1 == result_width
+        raise UnsupportedOperation, 'invalid bit extraction range'
+      end
+
+      expression = value(src)
+      if low_bit.positive?
+        expression = "ctx.builder.CreateLShr(#{expression}, #{constant(source_width, low_bit)})"
+      end
+      assign(dst, "ctx.builder.CreateTruncOrBitCast(#{expression}, ctx.builder.getIntNTy(#{result_width}))")
+    end
+
     def generate_statement(operation)
       dst, lhs, rhs, alternative = operation.fetch(:oprnds)
       case operation.fetch(:name)
@@ -171,6 +197,12 @@ module CodeGen
         assign(dst, cpu_read_reg(dst, lhs))
       when :writeReg
         @emitter.emit_line("#{cpu_write_reg(dst, lhs)};")
+      when :readMem
+        assign(dst, "ctx.runtimeFunctions.loadMemory#{memory_width(dst)}(#{value(lhs)})")
+      when :writeMem
+        @emitter.emit_line("ctx.runtimeFunctions.storeMemory#{memory_width(lhs)}(#{value(dst)}, #{value(lhs)});")
+      when :extract
+        generate_extract(dst, lhs, rhs, alternative)
       when :branch
         bits = width(dst)
         unless supported_register_width?(:PC, bits)

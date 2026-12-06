@@ -25,7 +25,7 @@ module SimGen
         CPP
       end
 
-      def generate_source(instructions, registers)
+      def generate_source(instructions, registers, memory_widths)
         register_widths = registers.to_h { |reg| [reg.fetch(:name), reg.fetch(:bits)] }
         bodies = Utility::GenEmitter.new
         entries = Utility::GenEmitter.new
@@ -37,7 +37,9 @@ module SimGen
           body = Utility::GenEmitter.new
           body.increase_indent
           operand_slots = instruction.fetch(:operand_list).each_with_index.to_h
-          unsupported_reason = CodeGen::LLVMGenerator.new(body, operand_slots, register_widths).generate(tree)
+          unsupported_reason = CodeGen::LLVMGenerator.new(
+            body, operand_slots, register_widths, memory_widths
+          ).generate(tree)
           next if unsupported_reason
           next if body.code.empty?
 
