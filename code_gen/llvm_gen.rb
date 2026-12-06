@@ -8,11 +8,12 @@ module CodeGen
     class UnsupportedOperation < StandardError; end
     private_constant :UnsupportedOperation
 
-    def initialize(emitter, operand_slots, register_widths, memory_widths = [])
+    def initialize(emitter, operand_slots, register_widths, memory_widths = [], operand_field_widths: {})
       @emitter = emitter
       @operand_slots = operand_slots
       @register_widths = register_widths
       @memory_widths = memory_widths
+      @operand_field_widths = operand_field_widths
       @values = {}
       @next_value = 0
     end
@@ -99,6 +100,21 @@ module CodeGen
       assign(dst, "ctx.builder.#{builder_method}(#{value(lhs, bits)}, #{value(rhs, bits)})")
     end
 
+    def shift_operation(operation, builder_method)
+      dst, _, amount = operation.fetch(:oprnds)
+      bits = width(dst)
+      literal = amount[:value]
+      field_width = @operand_field_widths[amount[:name]]
+      safe = if literal.is_a?(Integer)
+               (0...bits).cover?(literal)
+             else
+               field_width && (1 << field_width) <= bits
+             end
+      raise UnsupportedOperation, "shift count is not guaranteed to be below #{bits}" unless safe
+
+      binary_operation(operation, builder_method)
+    end
+
     def comparison_operation(operation, predicate, ordered: false)
       dst, lhs, rhs = operation.fetch(:oprnds)
       raise UnsupportedOperation, 'comparison result must have width 1' unless width(dst) == 1
@@ -132,7 +148,12 @@ module CodeGen
 
     def cpu_write_reg(dst, src)
       name, bits, index = indexed_register(dst)
-      "ctx.runtimeFunctions.store#{name}(#{index}, #{value(src, bits)})"
+      stored = if !src[:value].is_a?(Integer) && width(src) > bits
+                 "ctx.builder.CreateTrunc(#{value(src)}, ctx.builder.getIntNTy(#{bits}))"
+               else
+                 value(src, bits)
+               end
+      "ctx.runtimeFunctions.store#{name}(#{index}, #{stored})"
     end
 
     def memory_width(operand)
@@ -169,6 +190,10 @@ module CodeGen
         binary_operation(operation, 'CreateSub')
       when :mul
         binary_operation(operation, 'CreateMul')
+      when :shr
+        shift_operation(operation, type(lhs).typeof == :s ? 'CreateAShr' : 'CreateLShr')
+      when :shl
+        shift_operation(operation, 'CreateShl')
       when :and
         binary_operation(operation, 'CreateAnd')
       when :or

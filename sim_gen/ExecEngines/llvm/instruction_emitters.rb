@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'Utility/gen_emitter'
+require 'Utility/type'
 require 'code_gen/llvm_gen'
 
 module SimGen
@@ -25,6 +26,23 @@ module SimGen
         CPP
       end
 
+      def decoded_field_widths(instruction)
+        fields = instruction.fetch(:fields).to_h do |field|
+          [field.fetch(:value).fetch(:name), field.fetch(:from) - field.fetch(:to) + 1]
+        end
+        instruction.fetch(:operand_map, {}).each_with_object({}) do |(name, scope), widths|
+          assignments = scope.fetch(:tree).reject { |node| node.fetch(:name) == :new_var }
+          next unless assignments.size == 1 && assignments.first.fetch(:name) == :let
+
+          dst, src = assignments.first.fetch(:oprnds)
+          field_width = fields[src[:name]]
+          next unless dst[:name] == name && field_width
+          next if Utility.get_type(dst.fetch(:type)).bitsize < field_width
+
+          widths[name] = field_width
+        end
+      end
+
       def generate_source(instructions, registers, memory_widths)
         register_widths = registers.to_h { |reg| [reg.fetch(:name), reg.fetch(:bits)] }
         bodies = Utility::GenEmitter.new
@@ -38,7 +56,8 @@ module SimGen
           body.increase_indent
           operand_slots = instruction.fetch(:operand_list).each_with_index.to_h
           unsupported_reason = CodeGen::LLVMGenerator.new(
-            body, operand_slots, register_widths, memory_widths
+            body, operand_slots, register_widths, memory_widths,
+            operand_field_widths: decoded_field_widths(instruction)
           ).generate(tree)
           next if unsupported_reason
           next if body.code.empty?
