@@ -134,6 +134,24 @@ module CodeGen
       when :sysCall
         @emitter.emit_line('ir_CALL_1(IR_VOID, ir_CONST_ADDR(callSysCall), cpu);')
 
+      when :zext
+        dst, src = operands
+        check_ir_type(src)
+        src_bits = Utility.get_type(src[:type]).bitsize
+        dst_bits = Utility.get_type(dst[:type]).bitsize
+        raise "zext cannot narrow #{src[:type]} to #{dst[:type]}" if src_bits > dst_bits
+
+        if src_bits == dst_bits
+          assign(dst, value(src, dst[:type]))
+        else
+          assign(dst, "ir_ZEXT_#{ir_type(dst[:type])}(#{value(src)})")
+        end
+
+      when :ashr
+        dst, lhs, rhs = operands
+        type = dst[:type]
+        assign(dst, "ir_SAR_#{ir_type(type)}(#{value(lhs, type)}, #{value(rhs, :u32)})")
+
       else
         raise "operation #{operation[:name]} is not supported"
       end
