@@ -42,8 +42,8 @@ jobs:
           - Release
           - Debug
     env:
-      CMAKE_PRESET: "Default-${{ matrix.build-type }}"
-    timeout-minutes: 40
+      CMAKE_PRESET: "${{ matrix.build-type == 'Release' && 'LLVM-JIT-Release' || 'Default-Debug' }}"
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
