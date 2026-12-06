@@ -1,6 +1,7 @@
 #include "llvm_jit_engine.hh"
 
 #include "emitContext.hh"
+#include "runtime_symbols.hh"
 
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
@@ -56,6 +57,11 @@ LlvmJitEngine::LlvmJitEngine()
                               llvm::toString(jit.takeError()));
   }
   jit_ = std::move(*jit);
+  
+  if (auto error = registerRuntimeSymbols(*jit_)) {
+    throw std::runtime_error("Failed to register LLVM runtime symbols: " +
+                             llvm::toString(std::move(error)));
+  }
 }
 
 LlvmJitEngine::~LlvmJitEngine() = default;

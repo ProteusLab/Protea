@@ -14,10 +14,11 @@ include("${llvm_BINARY_DIR}/lib${LLVM_LIBDIR_SUFFIX}/cmake/llvm/LLVMConfig.cmake
 llvm_map_components_to_libnames(PROTEA_LLVM_LIBRARIES core orcjit native)
 separate_arguments(PROTEA_LLVM_DEFINITIONS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 
-add_library(protea_llvm_jit STATIC llvm_jit_engine.cc)
+add_library(protea_llvm_jit STATIC llvm_jit_engine.cc "${PROTEA_LLVM_RUNTIME_SOURCE}")
 add_dependencies(protea_llvm_jit protea_simgen intrinsics_gen)
 target_compile_features(protea_llvm_jit PRIVATE cxx_std_23)
 target_include_directories(protea_llvm_jit PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
   ${protea_simgen_BINARY_DIR}
   ${protea_simlib_SOURCE_DIR}
   ${protea_simlib_SOURCE_DIR}/Jit)
