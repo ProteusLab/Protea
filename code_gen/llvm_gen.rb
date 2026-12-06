@@ -8,12 +8,21 @@ module CodeGen
     class UnsupportedOperation < StandardError; end
     private_constant :UnsupportedOperation
 
-    def initialize(emitter, operand_slots, register_widths, memory_widths = [], operand_field_widths: {})
+    def self.memory_operands(node)
+      case node.fetch(:name)
+      when :readMem
+        value, address = node.fetch(:oprnds)
+        [value, address]
+      when :writeMem
+        address, value = node.fetch(:oprnds)
+        [value, address]
+      end
+    end
+
+    def initialize(emitter, operand_slots, runtime)
       @emitter = emitter
       @operand_slots = operand_slots
-      @register_widths = register_widths
-      @memory_widths = memory_widths
-      @operand_field_widths = operand_field_widths
+      @runtime = runtime
       @values = {}
       @next_value = 0
     end
@@ -51,7 +60,7 @@ module CodeGen
 
       name = operand[:name]
       return @values.fetch(name) if @values.key?(name)
-      if name == :pc && !operand[:regset] && supported_register_width?(:PC, bits)
+      if name == :pc && !operand[:regset] && @runtime.fetch(:pc_bits) == bits
         return 'ctx.pc'
       end
       if @operand_slots.key?(name) && !operand[:regset] && (1..64).cover?(bits)
@@ -61,22 +70,19 @@ module CodeGen
       raise UnsupportedOperation, "cannot resolve value #{name.inspect}"
     end
 
-    def supported_register_width?(name, bits)
-      [32, 64].include?(bits) && @register_widths[name] == bits
-    end
-
     def indexed_register(operand)
       name = operand[:regset]
       bits = width(operand)
-      # Use the generated runtime ABI for the register file.
-      unless supported_register_width?(name, bits)
+      register = @runtime.fetch(:registers)[name]
+      unless register && register.fetch(:bits) == bits
         raise UnsupportedOperation, "unsupported #{bits}-bit access to register file #{name.inspect}"
       end
       unless @operand_slots.key?(operand[:name])
         raise UnsupportedOperation, "register index #{operand[:name].inspect} is not a decoded operand"
       end
 
-      [name, bits, "ctx.builder.getInt32(insn.operand#{@operand_slots.fetch(operand.fetch(:name))})"]
+      slot = @operand_slots.fetch(operand.fetch(:name))
+      [register, "ctx.builder.getInt#{register.fetch(:index_bits)}(insn.operand#{slot})"]
     end
 
     def bind(operand, expression)
@@ -100,19 +106,8 @@ module CodeGen
       assign(dst, "ctx.builder.#{builder_method}(#{value(lhs, bits)}, #{value(rhs, bits)})")
     end
 
-    def shift_operation(operation, builder_method)
-      dst, _, amount = operation.fetch(:oprnds)
-      bits = width(dst)
-      literal = amount[:value]
-      field_width = @operand_field_widths[amount[:name]]
-      safe = if literal.is_a?(Integer)
-               (0...bits).cover?(literal)
-             else
-               field_width && (1 << field_width) <= bits
-             end
-      raise UnsupportedOperation, "shift count is not guaranteed to be below #{bits}" unless safe
-
-      binary_operation(operation, builder_method)
+    def signed_operation?(lhs, rhs)
+      type(lhs).typeof == :s && (rhs[:value].is_a?(Integer) || type(rhs).typeof == :s)
     end
 
     def comparison_operation(operation, predicate, ordered: false)
@@ -120,9 +115,7 @@ module CodeGen
       raise UnsupportedOperation, 'comparison result must have width 1' unless width(dst) == 1
 
       if ordered
-        signed = type(lhs).typeof == :s &&
-                 (rhs[:value].is_a?(Integer) || type(rhs).typeof == :s)
-        predicate = "#{signed ? 'S' : 'U'}#{predicate}"
+        predicate = "#{signed_operation?(lhs, rhs) ? 'S' : 'U'}#{predicate}"
       end
       bits = width(lhs)
       assign(dst, "ctx.builder.CreateICmp#{predicate}(#{value(lhs, bits)}, #{value(rhs, bits)})")
@@ -140,27 +133,35 @@ module CodeGen
     end
 
     def cpu_read_reg(dst, src)
-      name, bits, index = indexed_register(src)
+      register, index = indexed_register(src)
+      bits = register.fetch(:bits)
       raise UnsupportedOperation, "read result must have width #{bits}" unless width(dst) == bits
 
-      "ctx.runtimeFunctions.load#{name}(#{index})"
+      "ctx.runtimeFunctions.#{register.fetch(:load)}(#{index})"
     end
 
     def cpu_write_reg(dst, src)
-      name, bits, index = indexed_register(dst)
+      register, index = indexed_register(dst)
+      bits = register.fetch(:bits)
       stored = if !src[:value].is_a?(Integer) && width(src) > bits
                  "ctx.builder.CreateTrunc(#{value(src)}, ctx.builder.getIntNTy(#{bits}))"
                else
                  value(src, bits)
                end
-      "ctx.runtimeFunctions.store#{name}(#{index}, #{stored})"
+      "ctx.runtimeFunctions.#{register.fetch(:store)}(#{index}, #{stored})"
     end
 
-    def memory_width(operand)
-      bits = width(operand)
-      raise UnsupportedOperation, "unsupported #{bits}-bit memory access" unless @memory_widths.include?(bits)
+    def generate_memory_access(operation)
+      data, address = self.class.memory_operands(operation)
+      bits = width(data)
+      access = @runtime.fetch(:memory)[bits]
+      raise UnsupportedOperation, "unsupported #{bits}-bit memory access" unless access
 
-      bits
+      if operation.fetch(:name) == :readMem
+        assign(data, "ctx.runtimeFunctions.#{access.fetch(:load)}(#{value(address)})")
+      else
+        @emitter.emit_line("ctx.runtimeFunctions.#{access.fetch(:store)}(#{value(address)}, #{value(data)});")
+      end
     end
 
     def generate_extract(dst, src, high, low)
@@ -181,8 +182,19 @@ module CodeGen
       assign(dst, "ctx.builder.CreateTruncOrBitCast(#{expression}, ctx.builder.getIntNTy(#{result_width}))")
     end
 
+    def generate_interface_call(operation)
+      callback = @runtime.fetch(:callbacks)[operation.fetch(:name)]
+      raise UnsupportedOperation, 'operation has no LLVM lowering' unless callback
+      unless operation.fetch(:oprnds).empty?
+        raise UnsupportedOperation, 'expected a CPU interface without operands'
+      end
+
+      @emitter.emit_line("ctx.runtimeFunctions.#{callback}();")
+    end
+
     def generate_statement(operation)
-      dst, lhs, rhs, alternative = operation.fetch(:oprnds)
+      operands = operation.fetch(:oprnds)
+      dst, lhs, rhs, alternative = operands
       case operation.fetch(:name)
       when :add
         binary_operation(operation, 'CreateAdd')
@@ -190,10 +202,14 @@ module CodeGen
         binary_operation(operation, 'CreateSub')
       when :mul
         binary_operation(operation, 'CreateMul')
+      when :div
+        binary_operation(operation, signed_operation?(lhs, rhs) ? 'CreateSDiv' : 'CreateUDiv')
+      when :rem
+        binary_operation(operation, signed_operation?(lhs, rhs) ? 'CreateSRem' : 'CreateURem')
       when :shr
-        shift_operation(operation, type(lhs).typeof == :s ? 'CreateAShr' : 'CreateLShr')
+        binary_operation(operation, type(lhs).typeof == :s ? 'CreateAShr' : 'CreateLShr')
       when :shl
-        shift_operation(operation, 'CreateShl')
+        binary_operation(operation, 'CreateShl')
       when :and
         binary_operation(operation, 'CreateAnd')
       when :or
@@ -222,15 +238,13 @@ module CodeGen
         assign(dst, cpu_read_reg(dst, lhs))
       when :writeReg
         @emitter.emit_line("#{cpu_write_reg(dst, lhs)};")
-      when :readMem
-        assign(dst, "ctx.runtimeFunctions.loadMemory#{memory_width(dst)}(#{value(lhs)})")
-      when :writeMem
-        @emitter.emit_line("ctx.runtimeFunctions.storeMemory#{memory_width(lhs)}(#{value(dst)}, #{value(lhs)});")
+      when :readMem, :writeMem
+        generate_memory_access(operation)
       when :extract
         generate_extract(dst, lhs, rhs, alternative)
       when :branch
         bits = width(dst)
-        unless supported_register_width?(:PC, bits)
+        unless @runtime.fetch(:pc_bits) == bits
           raise UnsupportedOperation, "branch address width #{bits} does not match the runtime PC"
         end
 
@@ -239,7 +253,7 @@ module CodeGen
         bits = width(dst)
         assign(dst, "ctx.builder.CreateSelect(#{value(lhs, 1)}, #{value(rhs, bits)}, #{value(alternative, bits)})")
       else
-        raise UnsupportedOperation, 'operation has no LLVM lowering'
+        generate_interface_call(operation)
       end
     end
   end

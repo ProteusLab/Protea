@@ -3,6 +3,7 @@
 require 'Utility/gen_emitter'
 require 'Utility/helper_cpp'
 require 'sim_gen/CPUState/cpu_state'
+require 'code_gen/llvm_gen'
 require_relative 'runtime_functions'
 require_relative 'instruction_emitters'
 
@@ -15,14 +16,16 @@ module SimGen
       instructions = input_ir.fetch(:instructions)
       memory = Helper.memory_accessors(instructions)
       accessors = registers + memory
+      interfaces = Helper.terminating_interfaces(input_ir.fetch(:interface_functions))
+      runtime = Helper.emitter_runtime(registers, memory, interfaces)
+      callbacks = [{ name: :increaseICount, symbol: 'protea_increase_icount',
+                     constant: 'kIncreaseICountSymbol' }] + interfaces
       {
-        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(accessors),
-        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(accessors),
-        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(accessors),
+        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(accessors, callbacks),
+        'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(accessors, callbacks),
+        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(accessors, callbacks),
         'llvmJit/llvm_instruction_emitters.hh' => InstructionEmitters.generate_header,
-        'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(
-          instructions, registers, memory.map { |access| access.fetch(:bits) }
-        )
+        'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(instructions, runtime)
       }
     end
 
@@ -52,38 +55,72 @@ module SimGen
 
       def register_accessor(name, bits, indexed:)
         type = Utility::HelperCpp.gen_type(bits)
-        { name: name, bits: bits, type: type, abi_type: type,
-          index_type: indexed ? 'std::uint32_t' : nil }
+        index_bits = indexed ? 32 : nil
+        accessor(name, bits).merge(
+          type: type, abi_type: type, index_bits: index_bits,
+          index_type: index_bits && "std::uint#{index_bits}_t"
+        )
+      end
+
+      def accessor(name, bits)
+        { name: name, bits: bits, load: "load#{name}", store: "store#{name}" }
       end
 
       def memory_accessors(instructions)
         widths = instructions.flat_map do |instruction|
           instruction.fetch(:code).fetch(:tree).filter_map do |node|
-            case node.fetch(:name)
-              when :readMem then node.fetch(:oprnds).fetch(0)
-              when :writeMem then node.fetch(:oprnds).fetch(1)
-            end
+            CodeGen::LLVMGenerator.memory_operands(node)&.first
           end
         end.map { |operand| Utility.get_type(operand.fetch(:type)).bitsize }
 
         (widths.uniq.sort & [8, 16, 32, 64]).map do |bits|
-          { name: "Memory#{bits}", bits: bits, type: Utility::HelperCpp.gen_type(bits),
-            abi_type: 'std::uint64_t', index_type: 'isa::Addr', memory: true }
+          accessor("Memory#{bits}", bits).merge(
+            type: Utility::HelperCpp.gen_type(bits),
+            abi_type: 'std::uint64_t', index_type: 'isa::Addr', memory: true
+          )
         end
+      end
+
+      def terminating_interfaces(functions)
+        functions.filter_map do |function|
+          next unless function.fetch(:argument_types).empty? && function.fetch(:return_types).empty?
+
+          name = function.fetch(:name)
+          # sysCall is recognized by the ISA generator as a block terminator.
+          next unless name == :sysCall
+
+          suffix = name.to_s.sub(/\A./, &:upcase)
+          { name: name, symbol: "protea_#{name}", constant: "k#{suffix}Symbol" }
+        end
+      end
+
+      def emitter_runtime(registers, memory, interfaces)
+        supported_registers = registers.select { |register| [32, 64].include?(register.fetch(:bits)) }
+        indexed = supported_registers.select { |register| register.fetch(:index_bits) }
+        pc = supported_registers.find { |register| !register.fetch(:index_bits) }
+        {
+          registers: indexed.to_h { |register| [register.fetch(:name), register] },
+          pc_bits: pc&.fetch(:bits),
+          memory: memory.to_h { |access| [access.fetch(:bits), access] },
+          callbacks: interfaces.to_h { |interface| [interface.fetch(:name), interface.fetch(:name)] }
+        }
       end
     end
 
     module Header
       module_function
 
-      def generate_runtime_symbols(accessors)
+      def generate_runtime_symbols(accessors, callbacks)
         emitter = Utility::GenEmitter.new
         accessors.each do |access|
           name = access.fetch(:name)
           emitter.emit_line(%(inline constexpr char kRead#{name}Symbol[] = "protea_read_#{name}";))
           emitter.emit_line(%(inline constexpr char kWrite#{name}Symbol[] = "protea_write_#{name}";))
         end
-        declarations = accessors.empty? ? '' : "#{emitter}\n\n"
+        emitter.emit_blank_line unless accessors.empty?
+        callbacks.each do |callback|
+          emitter.emit_line(%(inline constexpr char #{callback.fetch(:constant)}[] = "#{callback.fetch(:symbol)}";))
+        end
 
         <<~CPP
           #pragma once
@@ -97,7 +134,7 @@ module SimGen
 
           namespace prot::engine {
 
-          #{declarations}inline constexpr char kIncreaseICountSymbol[] = "protea_increase_icount";
+          #{emitter}
 
           llvm::Error registerRuntimeSymbols(llvm::orc::LLJIT &jit);
 
@@ -140,7 +177,7 @@ module SimGen
         emitter.emit_blank_line
       end
 
-      def generate_symbols(accessors)
+      def generate_symbols(accessors, callbacks)
         emitter = Utility::GenEmitter.new
         emitter.increase_indent
         accessors.each do |access|
@@ -150,17 +187,29 @@ module SimGen
           emitter.emit_line("symbols[jit.mangleAndIntern(kWrite#{name}Symbol)] = {")
           emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&write#{name}), flags};")
         end
+        callbacks.each do |callback|
+          emitter.emit_line("symbols[jit.mangleAndIntern(#{callback.fetch(:constant)})] = {")
+          emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&#{callback.fetch(:name)}), flags};")
+        end
         emitter.emit_blank_line
         emitter.to_s
       end
 
-      def generate_runtime_symbols(entries)
+      def generate_runtime_symbols(entries, callbacks)
         accessors = Utility::GenEmitter.new
         entries.each do |access|
           generate_accessors(accessors, access)
         end
-        accessors.emit_blank_line unless entries.empty?
-        symbols = generate_symbols(entries)
+        callbacks.each do |callback|
+          name = callback.fetch(:name)
+          accessors.emit_line("void #{name}(state::CPU *cpu) {")
+          accessors.increase_indent
+          accessors.emit_line("cpu->#{name}();")
+          accessors.decrease_indent
+          accessors.emit_line('}')
+          accessors.emit_blank_line
+        end
+        symbols = generate_symbols(entries, callbacks)
 
         <<~CPP
           #include "llvm_runtime_symbols.hh"
@@ -176,17 +225,12 @@ module SimGen
           namespace prot::engine {
           namespace {
 
-          #{accessors}void increaseICount(state::CPU *cpu) {
-            cpu->increaseICount();
-          }
-
+          #{accessors}
           } // namespace
 
           llvm::Error registerRuntimeSymbols(llvm::orc::LLJIT &jit) {
             llvm::orc::SymbolMap symbols;
             constexpr auto flags = llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable;
-            symbols[jit.mangleAndIntern(kIncreaseICountSymbol)] = {
-                llvm::orc::ExecutorAddr::fromPtr(&increaseICount), flags};
           #{symbols}  return jit.getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(symbols)));
           }
 

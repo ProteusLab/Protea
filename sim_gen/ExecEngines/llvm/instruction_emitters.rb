@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'Utility/gen_emitter'
-require 'Utility/type'
 require 'code_gen/llvm_gen'
 
 module SimGen
@@ -26,44 +25,23 @@ module SimGen
         CPP
       end
 
-      def decoded_field_widths(instruction)
-        fields = instruction.fetch(:fields).to_h do |field|
-          [field.fetch(:value).fetch(:name), field.fetch(:from) - field.fetch(:to) + 1]
-        end
-        instruction.fetch(:operand_map, {}).each_with_object({}) do |(name, scope), widths|
-          assignments = scope.fetch(:tree).reject { |node| node.fetch(:name) == :new_var }
-          next unless assignments.size == 1 && assignments.first.fetch(:name) == :let
-
-          dst, src = assignments.first.fetch(:oprnds)
-          field_width = fields[src[:name]]
-          next unless dst[:name] == name && field_width
-          next if Utility.get_type(dst.fetch(:type)).bitsize < field_width
-
-          widths[name] = field_width
-        end
-      end
-
-      def generate_source(instructions, registers, memory_widths)
-        register_widths = registers.to_h { |reg| [reg.fetch(:name), reg.fetch(:bits)] }
+      def generate_source(instructions, runtime)
         bodies = Utility::GenEmitter.new
         entries = Utility::GenEmitter.new
         entries.increase_indent
         instructions.each do |instruction|
+          name = instruction.fetch(:name)
           tree = instruction.fetch(:code).fetch(:tree)
-          next if tree.empty?
 
           body = Utility::GenEmitter.new
           body.increase_indent
           operand_slots = instruction.fetch(:operand_list).each_with_index.to_h
-          unsupported_reason = CodeGen::LLVMGenerator.new(
-            body, operand_slots, register_widths, memory_widths,
-            operand_field_widths: decoded_field_widths(instruction)
-          ).generate(tree)
+          unsupported_reason = CodeGen::LLVMGenerator.new(body, operand_slots, runtime).generate(tree)
           next if unsupported_reason
-          next if body.code.empty?
 
-          opcode = instruction.fetch(:name).to_s.upcase
-          bodies.emit_line("void emit#{opcode}(EmitContext &ctx, const isa::Instruction &insn) {")
+          opcode = name.to_s.upcase
+          bodies.emit_line("void emit#{opcode}([[maybe_unused]] EmitContext &ctx,")
+          bodies.emit_line('    [[maybe_unused]] const isa::Instruction &insn) {')
           bodies.concat(body)
           bodies.emit_line('}')
           bodies.emit_blank_line
