@@ -33,6 +33,13 @@
       }
     },
     {
+      "name": "LLVM-JIT-Debug",
+      "inherits": "Default-Debug",
+      "cacheVariables": {
+        "PROTEA_ENABLE_LLVM_JIT": "ON"
+      }
+    },
+    {
       "name": "Default-RelWithDebInfo",
       "inherits": "Base",
       "cacheVariables": {
@@ -68,6 +75,10 @@
     {
       "name": "Default-Debug",
       "configurePreset": "Default-Debug"
+    },
+    {
+      "name": "LLVM-JIT-Debug",
+      "configurePreset": "LLVM-JIT-Debug"
     },
     {
       "name": "Default-RelWithDebInfo",
@@ -107,6 +118,11 @@
       "name": "LLVM-JIT-Release",
       "inherits": "Default-Release",
       "configurePreset": "LLVM-JIT-Release"
+    },
+    {
+      "name": "LLVM-JIT-Debug",
+      "inherits": "Default-Debug",
+      "configurePreset": "LLVM-JIT-Debug"
     },
     {
       "name": "Default-RelWithDebInfo",

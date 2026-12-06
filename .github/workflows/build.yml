@@ -39,10 +39,12 @@ jobs:
       fail-fast: false
       matrix:
         build-type:
-          - Release
-          - Debug
+          - Default-Release
+          - Default-Debug
+          - LLVM-JIT-Release
+          - LLVM-JIT-Debug
     env:
-      CMAKE_PRESET: "${{ matrix.build-type == 'Release' && 'LLVM-JIT-Release' || 'Default-Debug' }}"
+      CMAKE_PRESET: "${{ matrix.build-type }}"
     timeout-minutes: 60
     steps:
       - name: Checkout repository
