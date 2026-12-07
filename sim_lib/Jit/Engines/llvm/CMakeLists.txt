@@ -24,4 +24,10 @@ target_include_directories(protea_llvm_jit PRIVATE
   ${protea_simlib_SOURCE_DIR}/Jit)
 target_include_directories(protea_llvm_jit SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_options(protea_llvm_jit PRIVATE ${PROTEA_LLVM_DEFINITIONS})
+
+# Match the RTTI configuration of the LLVM classes used by the backend.
+if(NOT LLVM_ENABLE_RTTI)
+  target_compile_options(protea_llvm_jit PRIVATE -fno-rtti)
+endif()
+
 target_link_libraries(protea_llvm_jit PRIVATE fmt ${PROTEA_LLVM_LIBRARIES})

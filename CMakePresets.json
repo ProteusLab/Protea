@@ -95,6 +95,18 @@
   ],
   "testPresets": [
     {
+      "name": "LLVM-JIT",
+      "hidden": true,
+      "filter": {
+        "include": {
+          "name": "\\.llvm-jit\\."
+        }
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
       "name": "Default-Release",
       "configurePreset": "Default-Release",
       "execution": {
@@ -116,12 +128,12 @@
     },
     {
       "name": "LLVM-JIT-Release",
-      "inherits": "Default-Release",
+      "inherits": ["LLVM-JIT", "Default-Release"],
       "configurePreset": "LLVM-JIT-Release"
     },
     {
       "name": "LLVM-JIT-Debug",
-      "inherits": "Default-Debug",
+      "inherits": ["LLVM-JIT", "Default-Debug"],
       "configurePreset": "LLVM-JIT-Debug"
     },
     {
