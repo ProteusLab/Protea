@@ -19,6 +19,7 @@ int main(int argc, const char *argv[]) try {
   prot::isa::Addr stackTop = kDefaultStack;
   std::string jitBackend;
   bool propagateExit = false;
+  bool requireJit = false;
 
   CLI::App app{"Generated simulator with JIT support"};
 
@@ -30,6 +31,9 @@ int main(int argc, const char *argv[]) try {
 
   app.add_option("--jit", jitBackend, "Use JIT with specified backend")
       ->check(CLI::IsMember(prot::engine::JitFactory::backends()));
+  app.add_flag("--require-jit", requireJit,
+               "Fail unless at least one block was compiled and executed")
+      ->needs("--jit");
 
   CLI11_PARSE(app, argc, argv);
 
@@ -59,6 +63,16 @@ int main(int argc, const char *argv[]) try {
   fmt::println("time: {} s", duration.count());
   fmt::println("MIPS: {:.2f}",
                hart.getIcount() / (duration.count() * 1'000'000));
+
+  if (requireJit) {
+    const auto &jit = dynamic_cast<const prot::engine::JitEngine &>(*hart.m_engine);
+    fmt::println("jit compiled blocks: {}", jit.m_compiledBlocks);
+    fmt::println("jit native block calls: {}", jit.m_nativeBlockCalls);
+    if (jit.m_compiledBlocks == 0 || jit.m_nativeBlockCalls == 0) {
+      fmt::println(std::cerr, "No compiled JIT block was executed");
+      return EXIT_FAILURE;
+    }
+  }
 
   return propagateExit ? hart.getExitCode() : EXIT_SUCCESS;
 } catch (const std::exception &ex) {

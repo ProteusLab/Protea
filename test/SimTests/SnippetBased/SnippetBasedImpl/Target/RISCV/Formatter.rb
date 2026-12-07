@@ -21,9 +21,21 @@ module SimTest
     end
 
     def insert_snippet(emitter, snippet_content)
+      # x31 is reserved for the repetition counter in generated tests.
+      snippet_content.each_line do |line|
+        code = line.split('#', 2).first
+        next unless code.include?('x31')
+
+        raise 'snippet uses x31, reserved for the repetition counter'
+      end
+      
+      emitter.emit_line 'addi x31, x0, 20'
+      emitter.emit_line '.Lprotea_repeat:'
       snippet_content.each_line do |line|
         emitter.emit_line line.chomp
       end
+      emitter.emit_line 'addi x31, x31, -1'
+      emitter.emit_line 'bne x31, x0, .Lprotea_repeat'
     end
 
     def insert_check(emitter, ir, ref_values)
