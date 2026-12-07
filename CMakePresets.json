@@ -19,10 +19,24 @@
       }
     },
     {
+      "name": "LLVM-JIT-Release",
+      "inherits": "Default-Release",
+      "cacheVariables": {
+        "PROTEA_ENABLE_LLVM_JIT": "ON"
+      }
+    },
+    {
       "name": "Default-Debug",
       "inherits": "Base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "LLVM-JIT-Debug",
+      "inherits": "Default-Debug",
+      "cacheVariables": {
+        "PROTEA_ENABLE_LLVM_JIT": "ON"
       }
     },
     {
@@ -55,8 +69,16 @@
       "configurePreset": "Default-Release"
     },
     {
+      "name": "LLVM-JIT-Release",
+      "configurePreset": "LLVM-JIT-Release"
+    },
+    {
       "name": "Default-Debug",
       "configurePreset": "Default-Debug"
+    },
+    {
+      "name": "LLVM-JIT-Debug",
+      "configurePreset": "LLVM-JIT-Debug"
     },
     {
       "name": "Default-RelWithDebInfo",
@@ -72,6 +94,18 @@
     }
   ],
   "testPresets": [
+    {
+      "name": "LLVM-JIT",
+      "hidden": true,
+      "filter": {
+        "include": {
+          "name": "\\.llvm-jit\\."
+        }
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
     {
       "name": "Default-Release",
       "configurePreset": "Default-Release",
@@ -91,6 +125,16 @@
       "output": {
         "outputOnFailure": true
       }
+    },
+    {
+      "name": "LLVM-JIT-Release",
+      "inherits": ["LLVM-JIT", "Default-Release"],
+      "configurePreset": "LLVM-JIT-Release"
+    },
+    {
+      "name": "LLVM-JIT-Debug",
+      "inherits": ["LLVM-JIT", "Default-Debug"],
+      "configurePreset": "LLVM-JIT-Debug"
     },
     {
       "name": "Default-RelWithDebInfo",

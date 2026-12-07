@@ -10,6 +10,9 @@ option(PROTEA_BUILD_TESTS
 option(PROTEA_BUILD_SIM
        "Build the native simulator generator and simulator" ON)
 
+option(PROTEA_ENABLE_LLVM_JIT
+       "Build the simulator with the LLVM JIT backend" OFF)
+
 option(PROTEA_USE_BUNDLER
        "Run the serializers through bundler" OFF)
 
