@@ -1,28 +1,19 @@
 #ifndef PROT_PLUGIN_HH_INCLUDED
 #define PROT_PLUGIN_HH_INCLUDED
 
-#include "events_impl.hh"
+#include "events.hh"
 
 #include <dlfcn.h>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-
 
 namespace prot::plugins {
 
-struct PreInsn;
-struct PostInsn;
-struct MemRead;
-struct MemWrite;
-
-using InstEvents = prot::events::EventList<PreInsn, PostInsn, MemRead, MemWrite>;
-
-class Plugin : public events::EventListener {
+class Plugin : public events::HartListener {
 public:
-
   Plugin() = delete;
-  Plugin(const std::string_view dll_path) : handle_(openLibrary(dll_path)) {}
+  explicit Plugin(std::string dll_path, void* ctx)
+      : handler_(initPlugin(dll_path, ctx)) {}
 
   Plugin(const Plugin &) = delete;
   Plugin &operator=(const Plugin &) = delete;
@@ -30,25 +21,34 @@ public:
   Plugin &operator=(Plugin &&) = delete;
   ~Plugin() {
     unsubscribeAll();
-    dlclose(handle_);
+    dlclose(handler_);
   }
 
+  using InitFunc = void (*)(void *);
+  static constexpr std::string kInitFuncSym = "protea_plugin_init";
+
 private:
-  static constexpr auto openLibrary = [](const std::string_view dll_path) {
-    const std::string path(dll_path);
-    void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+
+  static constexpr auto initPlugin = [](std::string dll_path, void* ctx) {
+    void *handle = dlopen(dll_path.c_str(), RTLD_LAZY | RTLD_LOCAL);
 
     if (!handle) {
       throw std::runtime_error(dlerror());
     }
 
+    InitFunc init = (InitFunc)dlsym(handle, kInitFuncSym.c_str());
+
+    if (!init) {
+      throw std::runtime_error(dlerror());
+    }
+
+    init(ctx);
+
     return handle;
   };
 
-  using InitFunc = void (*)(void *);
-  static constexpr std::string kInitFuncSym = "protea_plugin_init";
-  void *handle_;
+  void *handler_;
 };
-} // namespace prot::plug
+} // namespace prot::plugins
 
 #endif // PROT_EVENTS_IMPL_HH_INCLUDED
