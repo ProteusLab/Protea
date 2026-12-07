@@ -13,8 +13,9 @@
 #include <llvm/Support/Error.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Transforms/InstCombine/InstCombine.h>
-#include <llvm/Transforms/Scalar/DeadStoreElimination.h>
-#include <llvm/Transforms/Scalar/EarlyCSE.h>
+#include <llvm/Transforms/Scalar/GVN.h>
+#include <llvm/Transforms/Scalar/Reassociate.h>
+#include <llvm/Transforms/Scalar/SimplifyCFG.h>
 
 #include <algorithm>
 #include <stdexcept>
@@ -57,8 +58,9 @@ struct LlvmJitEngine::OptimizationPipeline {
     });
 
     passes.addPass(llvm::InstCombinePass());
-    passes.addPass(llvm::EarlyCSEPass());
-    passes.addPass(llvm::DSEPass());
+    passes.addPass(llvm::ReassociatePass());
+    passes.addPass(llvm::GVNPass());
+    passes.addPass(llvm::SimplifyCFGPass());
   }
 
   void run(llvm::Function &function) {
@@ -131,12 +133,11 @@ JitFunction LlvmJitEngine::translate(const BBInfo &info) {
     auto *length = llvm::ConstantInt::get(emitContext.pc->getType(),
                                           isa::getILen(insn.m_opc));
     emitContext.nextPc = builder.CreateAdd(emitContext.pc, length, "next_pc");
-
     findEmitter(insn.m_opc)(emitContext, insn);
-
     emitContext.runtimeFunctions.storePC(emitContext.nextPc);
-    emitContext.runtimeFunctions.increaseICount();
   }
+
+  emitContext.runtimeFunctions.increaseICount(info.insns.size());
   builder.CreateRetVoid();
 
   if (llvm::verifyFunction(*function)) {

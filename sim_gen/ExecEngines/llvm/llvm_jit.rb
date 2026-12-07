@@ -18,9 +18,9 @@ module SimGen
       interfaces = Helper.terminating_interfaces(input_ir.fetch(:interface_functions))
       runtime = Helper.emitter_runtime(registers, memory, interfaces)
       {
-        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(registers, memory, interfaces),
+        'llvmJit/llvm_runtime_symbols.hh' => Header.generate_runtime_symbols(memory, interfaces),
         'llvmJit/llvm_runtime_functions.hh' => RuntimeFunctionsHeader.generate(registers, memory, interfaces),
-        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(registers, memory, interfaces),
+        'llvmJit/llvm_runtime_symbols.cc' => TranslationUnit.generate_runtime_symbols(memory, interfaces),
         'llvmJit/llvm_instruction_emitters.hh' => InstructionEmitters.generate_header,
         'llvmJit/llvm_instruction_emitters.cc' => InstructionEmitters.generate_source(instructions, runtime)
       }
@@ -102,12 +102,8 @@ module SimGen
     module Header
       module_function
 
-      def generate_runtime_symbols(registers, memory, callbacks)
+      def generate_runtime_symbols(memory, callbacks)
         emitter = Utility::GenEmitter.new
-        Helper.indexed_registers(registers).each do |register|
-          name = register.fetch(:name)
-          emitter.emit_line(%(inline constexpr char k#{name}DataSymbol[] = "protea_data_#{name}";))
-        end
         memory.each do |access|
           name = access.fetch(:name)
           emitter.emit_line(%(inline constexpr char kRead#{name}Symbol[] = "protea_read_#{name}";))
@@ -158,14 +154,9 @@ module SimGen
         emitter.emit_blank_line
       end
 
-      def generate_symbols(registers, memory, callbacks)
+      def generate_symbols(memory, callbacks)
         emitter = Utility::GenEmitter.new
         emitter.increase_indent
-        registers.each do |register|
-          name = register.fetch(:name)
-          emitter.emit_line("symbols[jit.mangleAndIntern(k#{name}DataSymbol)] = {")
-          emitter.emit_line("    llvm::orc::ExecutorAddr::fromPtr(&data#{name}), flags};")
-        end
         memory.each do |access|
           name = access.fetch(:name)
           emitter.emit_line("symbols[jit.mangleAndIntern(kRead#{name}Symbol)] = {")
@@ -181,18 +172,8 @@ module SimGen
         emitter.to_s
       end
 
-      def generate_runtime_symbols(registers, memory, callbacks)
-        indexed = Helper.indexed_registers(registers)
+      def generate_runtime_symbols(memory, callbacks)
         accessors = Utility::GenEmitter.new
-        indexed.each do |register|
-          name = register.fetch(:name)
-          accessors.emit_line("void *data#{name}(state::CPU *cpu) noexcept {")
-          accessors.increase_indent
-          accessors.emit_line("return cpu->m_#{name}.data();")
-          accessors.decrease_indent
-          accessors.emit_line('}')
-          accessors.emit_blank_line
-        end
         memory.each do |access|
           generate_memory_accessors(accessors, access)
         end
@@ -205,7 +186,7 @@ module SimGen
           accessors.emit_line('}')
           accessors.emit_blank_line
         end
-        symbols = generate_symbols(indexed, memory, callbacks)
+        symbols = generate_symbols(memory, callbacks)
 
         <<~CPP
           #include "llvm_runtime_symbols.hh"

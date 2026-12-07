@@ -73,12 +73,7 @@ module SimGen
         registers.each { |register| generate_register_accessors(accessors, register) }
         Helper.indexed_registers(registers).each do |register|
           name = register.fetch(:name)
-          initializers.emit_line("auto data#{name} = module.getOrInsertFunction(k#{name}DataSymbol, cpuPtrType, cpuPtrType);")
-          initializers.emit_line("auto *call#{name} = builder.CreateCall(data#{name}, {cpu_});")
-          initializers.emit_line("call#{name}->setDoesNotAccessMemory();")
-          initializers.emit_line("call#{name}->setDoesNotThrow();")
-          initializers.emit_line("call#{name}->addFnAttr(llvm::Attribute::WillReturn);")
-          initializers.emit_line("data#{name}_ = call#{name};")
+          initializers.emit_line("data#{name}_ = cpuFieldAddress(registerFileOffset<&state::CPU::m_#{name}>());")
           members.emit_line("llvm::Value *data#{name}_;")
         end
 
@@ -133,13 +128,25 @@ module SimGen
             }
 
           #{accessors}
-            void increaseICount() const {
+            void increaseICount(std::size_t amount) const {
               auto *type = builder_.getIntNTy(std::numeric_limits<std::size_t>::digits);
               auto *count = builder_.CreateLoad(type, icountAddress_);
-              builder_.CreateStore(builder_.CreateAdd(count, llvm::ConstantInt::get(type, 1)), icountAddress_);
+              builder_.CreateStore(builder_.CreateAdd(count, llvm::ConstantInt::get(type, amount)),
+                                   icountAddress_);
             }
 
           private:
+            template <auto RegisterFile> static std::size_t registerFileOffset() {
+              // Compute the native offset once, including the register array's layout.
+              static const auto offset = [] {
+                state::CPU layout{nullptr};
+                const auto *data = (layout.*RegisterFile).data();
+                return reinterpret_cast<std::uintptr_t>(data) -
+                       reinterpret_cast<std::uintptr_t>(&layout);
+              }();
+              return offset;
+            }
+
             llvm::Value *cpuFieldAddress(std::size_t offset) const {
               return builder_.CreateConstGEP1_64(builder_.getInt8Ty(), cpu_, offset);
             }
