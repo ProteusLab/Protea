@@ -252,6 +252,7 @@ std::optional<Instruction> decode(const uint32_t raw_insn);
                 decoder_impl = Helper::generate_decoder_impl(tree)
                 decoder_impl.increase_indent_all 2
 "#include \"decoder.hh\"
+#include <concepts>
 #include <optional>
 
 namespace {
