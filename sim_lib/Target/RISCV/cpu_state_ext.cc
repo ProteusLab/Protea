@@ -35,5 +35,10 @@ uint16_t CPU::readMem16(uint32_t addr) {
 uint32_t CPU::readMem32(uint32_t addr) {
   return m_memory->read<uint32_t>(addr);
 }
+// no effect
+void CPU::breakPoint() {}
 
+void CPU::memBarrier() {}
+
+void CPU::instBarrier() {}
 } // namespace prot::state
