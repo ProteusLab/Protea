@@ -8,6 +8,9 @@ module RV32I
 
     Interface {
         Function(:sysCall)
+        Function(:breakPoint)
+        Function(:memBarrier)
+        Function(:instBarrier)
     }
 
     RegisterFile(:XRegs) {
@@ -284,18 +287,18 @@ module RV32I
     Instruction(:ebreak) {
         encoding :E, [field(:c, 31, 0, 0b100000000000001110011)]
         asm { "ebreak" }
-        code { }
+        code { breakPoint }
     }
 
     Instruction(:fence) {
         encoding :E, [field(:c1, 31, 28, 0b0000), field(:c2, 27, 24), field(:c3, 23, 20), field(:c4, 19, 0, 0b00000000000000001111)]
         asm { "fence" }
-        code { }
+        code { memBarrier }
     }
 
     Instruction(:fence_i) {
         encoding :E, [field(:c, 31, 0, 0b00000000000000000001000000001111)]
         asm { "fence.i" }
-        code { }
+        code { instBarrier }
     }
 end

@@ -13,4 +13,11 @@ void CPU::sysCall() {
   }
 }
 
+// no effect
+void CPU::breakPoint() {}
+
+void CPU::memBarrier() {}
+
+void CPU::instBarrier() {}
+
 } // namespace prot::state
