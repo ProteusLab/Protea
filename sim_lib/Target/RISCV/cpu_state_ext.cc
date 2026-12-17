@@ -14,6 +14,13 @@ void CPU::sysCall() {
   }
 }
 
+// no effect
+void CPU::breakPoint() {}
+
+void CPU::memBarrier() {}
+
+void CPU::instBarrier() {}
+
 void CPU::writeMem8(uint32_t addr, uint8_t value) {
   m_memory->write<uint8_t>(addr, value);
 }
