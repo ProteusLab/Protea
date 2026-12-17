@@ -38,6 +38,11 @@ module Utility
         return get_type(sym1).typeof == get_type(sym2).typeof
     end      
 
+    def sign_extend_cast?(dst, src)
+        destination = get_type(dst)
+        destination.typeof == :s && get_type(src).bitsize < destination.bitsize
+    end
+
 private_constant :Type
-module_function :get_type, :equal_typeof
+module_function :get_type, :equal_typeof, :sign_extend_cast?
 end
