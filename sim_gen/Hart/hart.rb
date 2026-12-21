@@ -22,6 +22,7 @@ module SimGen
 
 #include \"cpu_state.hh\"
 #include \"elf_loader.hh\"
+#include \"events.hh\"
 #include \"base_exec_engine.hh\"
 #include \"memory.hh\"
 
@@ -48,6 +49,8 @@ public:
     while (!m_cpu->m_finished) {
       m_engine->step(*m_cpu);
     }
+    auto *cpu = m_cpu.get();
+    m_event_manager->emit<events::Halt>(cpu);
   }
 
   auto getIcount() const { return m_cpu->m_icount; }
@@ -55,6 +58,7 @@ public:
   auto getExitCode() const { return m_cpu->m_code; }
 
 public:
+  std::unique_ptr<events::HartEventManager> m_event_manager;
   std::unique_ptr<Memory> m_mem;
   std::unique_ptr<CPU> m_cpu;
   std::unique_ptr<ExecEngine> m_engine;
@@ -95,7 +99,8 @@ using namespace prot::engine;
 using namespace prot::memory;
 
 Hart::Hart(std::unique_ptr<Memory> mem, std::unique_ptr<ExecEngine> engine)
-    : m_mem(std::move(mem)), m_cpu(std::make_unique<CPU>(m_mem.get())),
+    : m_event_manager(std::make_unique<events::HartEventManager>()),
+      m_mem(std::move(mem)), m_cpu(std::make_unique<CPU>(m_mem.get(), *m_event_manager)),
       m_engine(std::move(engine)) {}
 
 void Hart::load(const ElfLoader &loader) {

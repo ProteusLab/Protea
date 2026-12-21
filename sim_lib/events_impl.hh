@@ -3,10 +3,11 @@
 
 #include <cassert>
 #include <list>
+#include <memory>
 #include <tuple>
 #include <utility>
 
-namespace prot::events {
+namespace prot::events::details {
 
 template <typename Event> using HandlerType = typename Event::handler_type;
 
@@ -20,19 +21,19 @@ public:
 
   template <typename Event>
   void subscribeTo(std::list<HandlerType<Event>> &handlers,
-                   HandlerType<Event> handler) {
-    std::get<std::list<Subscription<Event>>>(subscriptions_)
-        .emplace_back(handlers, std::move(handler));
+                   const HandlerType<Event> &handler) {
+    std::get<Subscriptions<Event>>(subscriptions_)
+        .push_back(std::make_unique<Subscription<Event>>(handlers, handler));
   }
 
   void unsubscribeAll() {
-    (std::get<std::list<Subscription<Events>>>(subscriptions_).clear(), ...);
+    (std::get<Subscriptions<Events>>(subscriptions_).clear(), ...);
   }
 
   EventListener(const EventListener &) = delete;
   EventListener &operator=(const EventListener &) = delete;
   EventListener(EventListener &&) = delete;
-  EventListener &operator=(EventListener &&) = delete;
+  EventListener &operator=(EventListener &&) = default;
 
   virtual ~EventListener() = default;
 
@@ -40,9 +41,9 @@ private:
   template <typename Event> struct Subscription {
     using Handler = HandlerType<Event>;
 
-    Subscription(std::list<Handler> &handlers, Handler &&handler)
-        : handlers_(&handlers),
-          sub_(handlers.insert(handlers.end(), std::move(handler))) {}
+    Subscription(std::list<Handler> &handlers, const Handler &handler)
+        : handlers_(&handlers), sub_(handlers.insert(handlers.end(), handler)) {
+    }
 
     Subscription(const Subscription &) = delete;
     Subscription &operator=(const Subscription &) = delete;
@@ -60,14 +61,17 @@ private:
     std::list<Handler>::iterator sub_;
   };
 
-  std::tuple<std::list<Subscription<Events>>...> subscriptions_;
+  template <typename Event>
+  using Subscriptions = std::list<std::unique_ptr<Subscription<Event>>>;
+
+  std::tuple<Subscriptions<Events>...> subscriptions_;
 };
 
 template <typename EventList> class EventManager;
 
 template <typename... Events> class EventManager<EventList<Events...>> {
 public:
-  using EventListener = prot::events::EventListener<EventList<Events...>>;
+  using Listener = EventListener<EventList<Events...>>;
 
   EventManager() = default;
   EventManager(const EventManager &) = delete;
@@ -77,21 +81,21 @@ public:
   ~EventManager() = default;
 
   template <typename Event, typename... Args> void emit(Args&... args) {
-    if (std::get<EventCtx<Event>>(events_).enabled) {
-      const auto &listeners = std::get<EventCtx<Event>>(events_).events;
-      for (const auto &handler : listeners) {
-        handler(args...);
-      }
+    const auto &listeners = std::get<EventCtx<Event>>(events_).events;
+    if (listeners.empty())
+      return;
+    for (const auto &handler : listeners) {
+      handler(args...);
     }
   }
 
   template <typename Event>
-  void subscribe(EventListener &listener, HandlerType<Event> handler) {
+  void subscribe(Listener &listener, HandlerType<Event> handler) {
     auto &handlers = std::get<EventCtx<Event>>(events_).events;
     listener.template subscribeTo<Event>(handlers, std::move(handler));
   }
 
-  void unsubscribe(EventListener &listener) { listener.unsubscribeAll(); }
+  void unsubscribe(Listener &listener) { listener.unsubscribeAll(); }
 
   template <typename Event> void setEnabled(bool enabled) {
     std::get<EventCtx<Event>>(events_).enabled = enabled;
@@ -99,13 +103,12 @@ public:
 
 private:
   template <typename Event> struct EventCtx {
-    bool enabled = true;
     std::list<HandlerType<Event>> events;
   };
 
   std::tuple<EventCtx<Events>...> events_;
 };
 
-} // namespace prot::events
+} // namespace prot::events::details
 
 #endif // PROT_EVENTS_IMPL_HH_INCLUDED

@@ -179,6 +179,7 @@ module SimGen
 "#ifndef GENERATED_#{input_ir[:isa_name].upcase}_CPUSTATE_HH_INCLUDED
 #define GENERATED_#{input_ir[:isa_name].upcase}_CPUSTATE_HH_INCLUDED
 
+#include \"events.hh\"
 #include \"memory.hh\"
 
 #include <array>
@@ -210,7 +211,10 @@ public:
   // Exit code
   isa::Word m_code{0};
 
-  explicit CPU(Memory *mem) : m_memory(mem) {}
+  events::HartEventManager &m_events;
+
+  CPU(Memory *mem, events::HartEventManager &events)
+      : m_memory(mem), m_events(events) {}
 
 #{setreg_funcs}
 #{readreg_funcs}
