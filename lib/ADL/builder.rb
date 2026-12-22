@@ -244,6 +244,7 @@ class RegisterFileBuilder
 
     def zero = :zero
     def pc = :pc
+    def link = :link
 end
 
     def RegisterFile(name, &block)

@@ -21,11 +21,11 @@ module RV32I
 
     RegisterFile(:XRegs) {
         r32  :x0, zero
-        r32  :x1
+        r32  :x1, link
         r32  :x2
         r32  :x3
         r32  :x4
-        r32  :x5
+        r32  :x5, link
         r32  :x6
         r32  :x7
         r32  :x8
