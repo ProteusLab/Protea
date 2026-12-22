@@ -10,6 +10,11 @@ option(PROTEA_BUILD_TESTS
 option(PROTEA_BUILD_SIM
        "Build the native simulator generator and simulator" ON)
 
+set(PROTEA_BUILD_JIT "" CACHE STRING "JIT backend to build (IR supported)")
+if(NOT PROTEA_BUILD_JIT STREQUAL "" AND NOT PROTEA_BUILD_JIT STREQUAL "IR")
+  message(FATAL_ERROR "Unsupported JIT backend: ${PROTEA_BUILD_JIT}")
+endif()
+
 option(PROTEA_USE_BUNDLER
        "Run the serializers through bundler" OFF)
 

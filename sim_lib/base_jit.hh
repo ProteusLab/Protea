@@ -21,6 +21,9 @@ class JitEngine : public Interpreter {
 public:
   void step(CPU &cpu) override;
 
+  int m_compiledBlocks{};
+  int m_nativeBlockCalls{};
+
 protected:
   struct TbCache {
     static constexpr std::uint64_t kInvalidAddr{0};

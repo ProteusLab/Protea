@@ -2,6 +2,10 @@
 
 #include "base_jit.hh"
 
+#ifdef PROTEA_JIT_IR
+#include "ir_jit.hh"
+#endif
+
 #include <algorithm>
 #include <ranges>
 
@@ -12,6 +16,9 @@ const std::unordered_map<std::string_view,
     JitFactory::kFactories = {
         {"cached-interp",
          []() { return std::make_unique<CachedInterpreter>(); }},
+#ifdef PROTEA_JIT_IR
+        {"ir", []() { return std::make_unique<IrJit>(); }},
+#endif
 };
 
 std::vector<std::string_view> JitFactory::backends() {

@@ -18,6 +18,7 @@ void JitEngine::step(CPU &cpu) {
     const auto pc = cpu.getPC();
     auto found = m_tbCache.lookup(pc);
     if (found != nullptr) [[likely]] {
+      ++m_nativeBlockCalls;
       found(cpu);
       continue;
     }
@@ -45,6 +46,8 @@ void JitEngine::step(CPU &cpu) {
       auto code = translate(bbIt->second);
       m_tbCache.insert(pc, code);
       if (code != nullptr) [[likely]] {
+        ++m_compiledBlocks;
+        ++m_nativeBlockCalls;
         code(cpu);
         continue;
       }

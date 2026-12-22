@@ -1,6 +1,9 @@
 #include "cpu_state.hh"
 #include <cstdint>
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace prot::state {
 
 void CPU::sysCall() {
@@ -9,8 +12,8 @@ void CPU::sysCall() {
     doExit(getXRegs<isa::Word>(10));
     break;
   default:
-    throw std::runtime_error{
-        fmt::format("Unknown syscall w/ num {}", syscallNum)};
+    std::fprintf(stderr, "Unknown syscall w/ num %u\n", syscallNum);
+    std::exit(EXIT_FAILURE);
   }
 }
 

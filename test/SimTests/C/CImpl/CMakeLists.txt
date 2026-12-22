@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+
 project(tests LANGUAGES C ASM)
 
 add_subdirectory(Target)
