@@ -152,11 +152,16 @@ void Interpreter::execute(CPU &cpu, const Instruction &insn) {
 
   auto oldPC = cpu.getPC();
 
+  auto *cpuPtr = &cpu;
+  cpu.m_events.emit<events::PreInst>(cpuPtr);
+
   handler(cpu, insn);
 
   if (!isBranchInstruction(insn)) {
     cpu.setPC(oldPC + getILen(insn.m_opc));
   }
+
+  cpu.m_events.emit<events::PostInst>(cpuPtr, oldPC);
 }
 
 } // namespace prot::engine

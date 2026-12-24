@@ -4,6 +4,7 @@
 #include "jit_factory.hh"
 #include "memory.hh"
 #include "naive_interpreter.hh"
+#include "plugin.hh"
 
 #include <CLI/CLI.hpp>
 #include <fmt/core.h>
@@ -18,6 +19,7 @@ int main(int argc, const char *argv[]) try {
   constexpr prot::isa::Addr kDefaultStack = 0x7fffffff;
   prot::isa::Addr stackTop = kDefaultStack;
   std::string jitBackend;
+  std::vector<std::string> plugin_names;
   bool propagateExit = false;
 
   CLI::App app{"Generated simulator with JIT support"};
@@ -30,6 +32,7 @@ int main(int argc, const char *argv[]) try {
 
   app.add_option("--jit", jitBackend, "Use JIT with specified backend")
       ->check(CLI::IsMember(prot::engine::JitFactory::backends()));
+  app.add_option("--plugin", plugin_names, "Use plugin with specified name");
 
   CLI11_PARSE(app, argc, argv);
 
@@ -49,6 +52,17 @@ int main(int argc, const char *argv[]) try {
     hart.setSP(kDefaultStack);
     return hart;
   }();
+
+  auto plugins = [&] {
+      std::vector<std::unique_ptr<prot::plugins::Plugin>> plugins;
+      for (auto name : plugin_names) {
+          auto plugin = std::make_unique<prot::plugins::Plugin>(name);
+          plugin->SubscribeTo(hart.m_event_manager.get());
+          plugins.push_back(std::move(plugin));
+      }
+
+      return plugins;
+  } ();
 
   auto start = std::chrono::high_resolution_clock::now();
   hart.run();
