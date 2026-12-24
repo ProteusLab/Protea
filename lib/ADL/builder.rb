@@ -168,6 +168,10 @@ module SimInfra
     class InterfaceBuilder
         include SimInfra
 
+        FUNC_ATTRS = %i[is_trap is_sys is_mem_read is_mem_write is_barrier].freeze
+
+        FUNC_ATTRS.each { |a| define_method(a) { a } }
+
         def Function(name, return_types: [], argument_types: [], attrs: [], kind: nil)
             @@interface_functions << {
                 name: name,
