@@ -1,4 +1,5 @@
 require_relative "scope"
+require_relative "attrs"
 require "Utility/type"
 
 module SimInfra
@@ -167,8 +168,12 @@ module SimInfra
 
     class InterfaceBuilder
         include SimInfra
+        include InterfaceAttrs
 
         def Function(name, return_types: [], argument_types: [], attrs: [], kind: nil)
+            attrs = (attrs || []).uniq
+            unknown = attrs - InterfaceAttrs.names
+            raise "Unknown interface function attrs: #{unknown}; valid: #{InterfaceAttrs.names.join(', ')}" unless unknown.empty?
             @@interface_functions << {
                 name: name,
                 return_types: return_types,
