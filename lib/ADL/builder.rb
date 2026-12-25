@@ -42,12 +42,13 @@ module SimInfra
 
     class InstructionInfo
         attr_accessor :name, :fields, :frmt, :map, :code, :map_code_blocks, :asm_str, :feature,
-                      :operand_map
+                      :operand_map, :attrs
         def initialize(name, feature)
             @name = name;
             @map_code_blocks = {}
             @feature = feature
             @operand_map = {}
+            @attrs = []
         end
 
         def to_h
@@ -61,6 +62,7 @@ module SimInfra
                 operand_map: @operand_map.transform_values(&:to_h),
                 operand_list: @operand_map.keys,
                 map: @map.to_h,
+                attrs: @attrs,
             }
         end
 
@@ -74,6 +76,7 @@ module SimInfra
             if h[:operand_map]
                 info.operand_map = h[:operand_map].transform_values { |v| Scope.from_h(v) }
             end
+            info.attrs = h[:attrs] || []
             info
         end
     end
@@ -99,6 +102,7 @@ module SimInfra
 
     class InstructionInfoBuilder
         include SimInfra
+        include InstructionAttrs
 
         def initialize(name, feature)
             @info = InstructionInfo.new(name, feature)
@@ -128,7 +132,7 @@ module SimInfra
 
         def encoding(frmt, fields, *args)
             @info.fields = fields
-            @info.frmt= frmt
+            @info.frmt = frmt
             map args
 
             sum_bits = 0
@@ -137,6 +141,10 @@ module SimInfra
             end
         end
         attr_reader :info
+
+        def attrs(*names)
+            @info.attrs = InstructionAttrs.check!(names, @info.name)
+        end
     end
 
     def Instruction(name, &block)
