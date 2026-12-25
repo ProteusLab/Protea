@@ -171,9 +171,7 @@ module SimInfra
         include InterfaceAttrs
 
         def Function(name, return_types: [], argument_types: [], attrs: [], kind: nil)
-            attrs = (attrs || []).uniq
-            unknown = attrs - InterfaceAttrs.names
-            raise "Unknown interface function attrs: #{unknown}; valid: #{InterfaceAttrs.names.join(', ')}" unless unknown.empty?
+            attrs = InterfaceAttrs.check!(attrs, name)
             @@interface_functions << {
                 name: name,
                 return_types: return_types,
@@ -230,6 +228,8 @@ module SimInfra
 
     @@regfiles = []
 class RegisterFileBuilder
+    include RegisterAttrs
+
     attr_reader :info
 
     def initialize(name)
@@ -238,18 +238,20 @@ class RegisterFileBuilder
     end
 
     def method_missing(name, *args)
-    if name.to_s.start_with?('r')
-        size = name.to_s[1..].to_i
-        instance_eval "def #{name}(sym, *args); @info.regs << Register.new(sym, #{size}, args.size > 0 ? args : []); end", __FILE__, __LINE__
-        @info.regs << Register.new(args[0], size, args.size > 1 ? args[1..] : [])
-    else
-        error "Unknown method #{name}"
-    end
+        if name.to_s.start_with?('r')
+            size = name.to_s[1..].to_i
+            instance_eval "def #{name}(sym, *args); add_reg(sym, #{size}, args); end", __FILE__, __LINE__
+            add_reg(args[0], size, args[1..])
+        else
+            super
+        end
     end
 
-    def zero = :zero
-    def pc = :pc
-    def link = :link
+    private
+
+    def add_reg(sym, size, attrs)
+        @info.regs << Register.new(sym, size, RegisterAttrs.check!(attrs, sym))
+    end
 end
 
     def RegisterFile(name, &block)
